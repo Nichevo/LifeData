@@ -40,7 +40,7 @@ interface PlaceDao {
     @Query("SELECT * FROM places") fun all(): Flow<List<PlaceEntity>>
     @Query("SELECT * FROM places") suspend fun allNow(): List<PlaceEntity>
     @Query("SELECT * FROM places WHERE id = :id") fun byId(id: Long): Flow<PlaceEntity?>
-    @Query("SELECT * FROM places WHERE name LIKE 'Place near %' OR osmType IS NULL ORDER BY id DESC LIMIT 200") suspend fun needingNames(): List<PlaceEntity>
+    @Query("SELECT * FROM places WHERE name LIKE 'Place near %' OR osmType IS NULL OR country IS NULL ORDER BY id DESC LIMIT 200") suspend fun needingNames(): List<PlaceEntity>
     @Query("SELECT * FROM places WHERE googlePlaceId = :gid LIMIT 1") suspend fun byGoogleId(gid: String): PlaceEntity?
     @Insert suspend fun insert(p: PlaceEntity): Long
     @Update suspend fun update(p: PlaceEntity)
@@ -80,4 +80,12 @@ interface ActivityDao {
     @Insert suspend fun insert(a: ActivityEntity)
     @Query("SELECT * FROM activities WHERE timeMs >= :from AND timeMs < :to ORDER BY timeMs")
     suspend fun between(from: Long, to: Long): List<ActivityEntity>
+}
+
+@Dao
+interface GoalDao {
+    @Query("SELECT * FROM goals ORDER BY id") fun all(): Flow<List<GoalEntity>>
+    @Query("SELECT * FROM goals ORDER BY id") suspend fun allNow(): List<GoalEntity>
+    @Insert suspend fun insert(g: GoalEntity): Long
+    @Query("DELETE FROM goals WHERE id = :id") suspend fun delete(id: Long)
 }

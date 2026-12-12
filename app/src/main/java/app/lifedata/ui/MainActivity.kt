@@ -105,7 +105,7 @@ class MainActivity : FragmentActivity() {
                         if (route != "setup") NavigationBar(containerColor = androidx.compose.ui.graphics.Color.White) {
                             tabs.forEach { (r, label, icon) ->
                                 NavigationBarItem(
-                                    selected = route.startsWith(r) || (r == "trends" && route.startsWith("drill")) || (r == "timeline" && route.startsWith("place")),
+                                    selected = route.startsWith(r) || (r == "trends" && (route.startsWith("drill") || route == "places")) || (r == "timeline" && route.startsWith("place")),
                                     onClick = { nav.navigate(r) { popUpTo("today"); launchSingleTop = true } },
                                     icon = { Icon(icon, contentDescription = null) },
                                     label = { Text(label) },
@@ -114,11 +114,12 @@ class MainActivity : FragmentActivity() {
                         }
                     },
                 ) { pad ->
-                    NavHost(nav, startDestination = if (firstRun) "setup" else "today", modifier = Modifier.padding(pad)) {
+                    NavHost(nav, startDestination = if (firstRun) "setup" else if (intent?.getStringExtra("open") == "trends") "trends" else "today", modifier = Modifier.padding(pad)) {
                         composable("setup") { SetupScreen(onDone = { nav.navigate("today") { popUpTo("setup") { inclusive = true } } }) }
                         composable("today") { TodayScreen(vm, onCategory = { id -> nav.navigate("drill/DAY/${vm.day.value.toEpochDay()}/$id") }, onPlace = { nav.navigate("place/$it") }) }
                         composable("timeline") { TimelineScreen(vm, onPlace = { nav.navigate("place/$it") }) }
-                        composable("trends") { TrendsScreen(vm, onDrill = { p, d, id -> nav.navigate("drill/$p/$d/$id") }) }
+                        composable("trends") { TrendsScreen(vm, onDrill = { p, d, id -> nav.navigate("drill/$p/$d/$id") }, onPlaces = { nav.navigate("places") }) }
+                        composable("places") { app.lifedata.ui.screens.PlacesScreen(vm, onPlace = { nav.navigate("place/$it") }, onBack = { nav.popBackStack() }) }
                         composable("data") { DataScreen(vm, onSetup = { nav.navigate("setup") }) }
                         composable(
                             "drill/{period}/{day}/{cat}",

@@ -39,6 +39,9 @@ data class PlaceEntity(
     val categoryUserSet: Boolean = false,
     /** OpenStreetMap class/type from the reverse lookup, e.g. "shop/supermarket". */
     val osmType: String? = null,
+    /** Town or city and country from the map lookup, for travel stats. */
+    val city: String? = null,
+    val country: String? = null,
 )
 
 @Entity(tableName = "visits", indices = [Index("startMs"), Index("placeId")])
@@ -71,4 +74,15 @@ data class ActivityEntity(
     val timeMs: Long,
     val type: String,
     val entering: Boolean,
+)
+
+/** A weekly goal. See app.lifedata.core.Goal for the meaning of the fields. */
+@Entity(tableName = "goals")
+data class GoalEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val kind: String,          // TIME | VISITS | DISTANCE
+    val target: Double,        // hours, visits or km
+    val categoryId: Long? = null,
+    val mode: String? = null,  // travel mode for DISTANCE; null = any
+    val atMost: Boolean = false,
 )

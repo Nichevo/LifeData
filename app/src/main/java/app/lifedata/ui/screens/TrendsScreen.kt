@@ -48,7 +48,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit) {
+fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPlaces: () -> Unit) {
     val entries by vm.entries.collectAsState()
     val rollups by vm.rollups.collectAsState()
     var period by rememberSaveable { mutableStateOf(Period.WEEK) }
@@ -66,6 +66,10 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         ScreenTitle("Trends", "${range.start.format(DateTimeFormatter.ofPattern("d MMM"))} to ${range.endExclusive.minusDays(1).format(DateTimeFormatter.ofPattern("d MMM yyyy"))}")
+        OutlinedButton(onClick = onPlaces, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 10.dp)) {
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Search, null)
+            Text("  Search all places and all-time totals")
+        }
         val options = listOf(Period.WEEK to "Week", Period.MONTH to "Month", Period.YEAR to "Year")
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             options.forEachIndexed { i, (p, label) ->
@@ -129,5 +133,9 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit) {
             onClick = { onDrill(period.name, today.toEpochDay(), selectedCat) },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 12.dp),
         ) { Text("Drill into ${selected?.name ?: "category"}: groups, places, visits") }
+
+        TravelCard(vm, period)
+        GoalsCard(vm)
+        androidx.compose.foundation.layout.Spacer(Modifier.height(24.dp))
     }
 }

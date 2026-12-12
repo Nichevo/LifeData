@@ -45,6 +45,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         else list.map { if (it === last) it.copy(endMs = now) else it }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val places: StateFlow<List<PlaceEntity>> = repo.places.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val trips: StateFlow<List<app.lifedata.core.TripInfo>> = repo.trips.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val goals: StateFlow<List<app.lifedata.core.Goal>> = repo.goals.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val latestPoint = app.db.points().latest().stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val pointsToday = app.db.points().countSince(LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli())
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)

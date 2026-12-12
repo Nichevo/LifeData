@@ -102,6 +102,20 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit) {
                 Stat(Fmt.duration(thisMonth.sumOf { it.endMs - it.startMs }), "total this month", Modifier.weight(1f))
                 Stat("${visits.size}", "visits ever", Modifier.weight(1f))
             }
+            app.lifedata.core.PlaceStatsCalc.of(visits.map { it.startMs to it.endMs }, vm.zone)?.let { st ->
+                val longDay = DateTimeFormatter.ofPattern("d MMM yyyy")
+                fun day(ms: Long) = longDay.format(Instant.ofEpochMilli(ms).atZone(vm.zone))
+                SectionLabel("All time")
+                Card {
+                    TotalRow(Fmt.color(0xFF3B6FD8), "Total time", Fmt.duration(st.totalMs))
+                    TotalRow(Fmt.color(0xFF3B6FD8), "Average visit", Fmt.duration(st.averageMs))
+                    TotalRow(Fmt.color(0xFF3B6FD8), "Longest visit", Fmt.duration(st.longestMs))
+                    TotalRow(Fmt.color(0xFF7B5CD6), "First visit", day(st.firstMs))
+                    TotalRow(Fmt.color(0xFF7B5CD6), "Last visit", day(st.lastMs))
+                    TotalRow(Fmt.color(0xFFE07A2E), "Busiest day", st.busiestDay.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault()))
+                    TotalRow(Fmt.color(0xFFE07A2E), "Usually arrive", java.time.LocalTime.of(st.usualArrivalHour, 0).format(DateTimeFormatter.ofPattern("h a")).lowercase())
+                }
+            }
             OutlinedButton(onClick = { merging = true }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("Merge with another place") }
             SectionLabel("Visits")
         }

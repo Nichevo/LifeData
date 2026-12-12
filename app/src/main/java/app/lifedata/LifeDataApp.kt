@@ -24,6 +24,10 @@ class LifeDataApp : Application() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_TRACKING, getString(R.string.channel_tracking), NotificationManager.IMPORTANCE_MIN)
         )
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL_SUMMARY, "Weekly summary", NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        app.lifedata.summary.SummaryWorker.schedule(this)
         appScope.launch {
             repo.seedIfEmpty()
             repo.fixHomeWorkCategories()
@@ -37,5 +41,6 @@ class LifeDataApp : Application() {
 
     companion object {
         const val CHANNEL_TRACKING = "tracking"
+        const val CHANNEL_SUMMARY = "summary"
     }
 }

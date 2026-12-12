@@ -48,8 +48,13 @@ class PlaceNamer(private val context: Context, private val repo: Repository) {
         if (!p.categoryUserSet && (category == null || category == CategoryTree.OTHER_ID)) {
             OsmCategories.pathFor(osmClass, osmType)?.let { path -> repo.ensurePath(path)?.let { category = it } }
         }
+        val addr = osm?.optJSONObject("address")
+        val city = addr?.let { a -> listOf("city", "town", "village", "hamlet", "county").map { a.optString(it) }.firstOrNull { it.isNotBlank() } }
+        val country = addr?.optString("country")?.takeIf { it.isNotBlank() }
+        if (osm == null && p.osmType != null) return // lookup failed; try again next time
         repo.db.places().update(
-            p.copy(name = newName, categoryId = category, osmType = listOfNotNull(osmClass, osmType).joinToString("/").ifEmpty { "none" })
+            p.copy(name = newName, categoryId = category, osmType = listOfNotNull(osmClass, osmType).joinToString("/").ifEmpty { "none" },
+                city = city ?: p.city ?: "", country = country ?: p.country ?: "")
         )
     }
 

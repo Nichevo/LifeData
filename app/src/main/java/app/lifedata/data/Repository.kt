@@ -6,6 +6,9 @@ import app.lifedata.core.ExportRow
 import app.lifedata.core.GeoPoint
 import app.lifedata.core.TimeEntry
 import app.lifedata.core.TravelMode
+import app.lifedata.core.Goal
+import app.lifedata.core.GoalKind
+import app.lifedata.core.TripInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -25,6 +28,18 @@ class Repository(val db: AppDatabase) {
             TimeEntry(v.startMs, v.endMs, v.categoryOverrideId ?: placeCat[v.placeId] ?: CategoryTree.OTHER_ID, v.placeId)
         } + trips.map { t -> TimeEntry(t.startMs, t.endMs, CategoryTree.TRAVEL_ID, null) }
     }
+
+    val trips: Flow<List<TripInfo>> = db.trips().all().map { list ->
+        list.map { TripInfo(it.startMs, it.endMs, it.distanceM, runCatching { TravelMode.valueOf(it.mode) }.getOrDefault(TravelMode.UNKNOWN)) }
+    }
+
+    val goals: Flow<List<Goal>> = db.goals().all().map { list -> list.map { it.toGoal() } }
+
+    suspend fun addGoal(g: Goal) = db.goals().insert(
+        GoalEntity(kind = g.kind.name, target = g.target, categoryId = g.categoryId, mode = g.mode?.name, atMost = g.atMost)
+    )
+
+    suspend fun deleteGoal(id: Long) = db.goals().delete(id)
 
     suspend fun seedIfEmpty() {
         if (db.categories().count() == 0) {
@@ -127,3 +142,8 @@ class Repository(val db: AppDatabase) {
             .filter { p -> privates.none { z -> app.lifedata.core.Geo.distanceM(p.lat, p.lon, z.lat, z.lon) <= z.radiusM + 50 } }
     }
 }
+
+fun GoalEntity.toGoal() = Goal(
+    id, runCatching { GoalKind.valueOf(kind) }.getOrDefault(GoalKind.TIME), target, categoryId,
+    mode?.let { runCatching { TravelMode.valueOf(it) }.getOrNull() }, atMost,
+)

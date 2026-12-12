@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [PointEntity::class, CategoryEntity::class, PlaceEntity::class, VisitEntity::class, TripEntity::class, ActivityEntity::class],
-    version = 2,
+    entities = [PointEntity::class, CategoryEntity::class, PlaceEntity::class, VisitEntity::class, TripEntity::class, ActivityEntity::class, GoalEntity::class],
+    version = 3,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -19,18 +19,27 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun visits(): VisitDao
     abstract fun trips(): TripDao
     abstract fun activities(): ActivityDao
+    abstract fun goals(): GoalDao
 
     companion object {
         const val NAME = "lifedata.db"
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE places ADD COLUMN categoryUserSet INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE places ADD COLUMN osmType TEXT")
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE places ADD COLUMN city TEXT")
+                db.execSQL("ALTER TABLE places ADD COLUMN country TEXT")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `goals` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `kind` TEXT NOT NULL, `target` REAL NOT NULL, `categoryId` INTEGER, `mode` TEXT, `atMost` INTEGER NOT NULL)")
             }
         }
     }
