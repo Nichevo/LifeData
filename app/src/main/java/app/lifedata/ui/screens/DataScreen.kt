@@ -50,6 +50,18 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
     val pointsToday by vm.pointsToday.collectAsState()
     val importStatus by vm.importStatus.collectAsState()
     var message by remember { mutableStateOf<String?>(null) }
+    var refreshKey by remember { mutableStateOf(0) }
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                if (app.lifedata.sync.DropboxSync(context).finishSignIn()) message = "Dropbox connected."
+                refreshKey++
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
 
     fun export(uri: Uri?, make: suspend () -> String) {
         uri ?: return
@@ -98,7 +110,7 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
             OutlinedButton(onClick = { geojson.launch("lifedata.geojson") }, modifier = Modifier.weight(1f)) { Text("GeoJSON") }
             OutlinedButton(onClick = { gpx.launch("lifedata.gpx") }, modifier = Modifier.weight(1f)) { Text("GPX") }
         }
-        Text("Tip: save straight into your Dropbox folder from the file picker. Automatic Dropbox sync is next.",
+        Text("Tip: you can also save straight into any folder, including Dropbox, from the file picker.",
             Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp)
 
         SectionLabel("Import")
@@ -110,6 +122,8 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
             importStatus?.let { Text(it, Modifier.padding(start = 14.dp, bottom = 10.dp), color = Ink, fontSize = 13.sp) }
         }
         message?.let { Text(it, Modifier.padding(vertical = 8.dp), color = Quiet) }
+        SyncSection(vm, refreshKey)
+        androidx.compose.foundation.layout.Spacer(Modifier.padding(bottom = 24.dp))
     }
 }
 

@@ -26,6 +26,11 @@ android {
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+
+        // Dropbox app key: public by design (PKCE, no secret), but kept out of the repo anyway.
+        val dropboxKey = System.getenv("LIFEDATA_DROPBOX_APP_KEY")?.trim().orEmpty()
+        buildConfigField("String", "DROPBOX_APP_KEY", "\"$dropboxKey\"")
+        manifestPlaceholders["dropboxKey"] = dropboxKey.ifEmpty { "missing" }
     }
 
     signingConfigs {
@@ -55,6 +60,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -85,5 +91,10 @@ dependencies {
 
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("org.maplibre.gl:android-sdk:11.13.5")
+    implementation("com.dropbox.core:dropbox-android-sdk:7.0.0")
+    implementation("com.dropbox.core:dropbox-core-sdk:7.0.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.6")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 }

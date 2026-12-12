@@ -1,7 +1,20 @@
 package app.lifedata.ui
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import app.lifedata.sync.DropboxSync
+import app.lifedata.sync.SyncPrefs
+import app.lifedata.sync.SyncWorker
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.padding
@@ -33,14 +46,50 @@ import app.lifedata.ui.screens.TodayScreen
 import app.lifedata.ui.screens.TrendsScreen
 import app.lifedata.tracking.TrackingPrefs
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val vm: MainViewModel by viewModels()
+    private var unlocked by mutableStateOf(false)
+    private var lastPausedMs = 0L
+
+    override fun onResume() {
+        super.onResume()
+        // Re-lock after 2 minutes in the background.
+        if (unlocked && lastPausedMs > 0 && System.currentTimeMillis() - lastPausedMs > 120_000) unlocked = false
+        if (!unlocked) askUnlock()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        lastPausedMs = System.currentTimeMillis()
+    }
+
+    private fun askUnlock() {
+        if (!SyncPrefs(this).appLock) { unlocked = true; return }
+        val auth = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        if (BiometricManager.from(this).canAuthenticate(auth) != BiometricManager.BIOMETRIC_SUCCESS) { unlocked = true; return }
+        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { unlocked = true }
+        })
+        prompt.authenticate(
+            BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Unlock LifeData")
+                .setAllowedAuthenticators(auth)
+                .build()
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val firstRun = !TrackingPrefs(this).enabled
+        if (DropboxSync(this).isConnected) SyncWorker.schedule(this)
         setContent {
             MaterialTheme(colorScheme = lifeDataColors()) {
+                if (!unlocked) {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("LifeData is locked", style = MaterialTheme.typography.titleMedium)
+                        Button(onClick = { askUnlock() }) { Text("Unlock") }
+                    }
+                } else {
                 val nav = rememberNavController()
                 val entry by nav.currentBackStackEntryAsState()
                 val route = entry?.destination?.route.orEmpty()
@@ -91,6 +140,7 @@ class MainActivity : ComponentActivity() {
                             PlaceScreen(vm, e.arguments!!.getLong("id"), onBack = { nav.popBackStack() })
                         }
                     }
+                }
                 }
             }
         }

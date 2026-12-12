@@ -55,6 +55,11 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
     val points by vm.dayPoints.collectAsState()
     var selected by remember { mutableStateOf<VisitEntity?>(null) }
     var picking by remember { mutableStateOf<VisitEntity?>(null) }
+    var editingTimes by remember { mutableStateOf<VisitEntity?>(null) }
+    var splitting by remember { mutableStateOf<VisitEntity?>(null) }
+    var moving by remember { mutableStateOf<VisitEntity?>(null) }
+    var addPlace by remember { mutableStateOf(false) }
+    var addAt by remember { mutableStateOf<app.lifedata.data.PlaceEntity?>(null) }
 
     val items: List<Any> = (visits + trips).sortedBy { if (it is VisitEntity) it.startMs else (it as TripEntity).startMs }
 
@@ -68,7 +73,9 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
             pins = pins,
             modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp)),
         )
-        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = { addPlace = true }) { Text("+ Add a missed visit") }
+        }
         if (items.isEmpty()) {
             Text("No visits yet for this day.", color = Quiet)
             TextButton(onClick = { vm.reprocessDay() }) { Text("Re-check recorded points") }
@@ -122,18 +129,51 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
                     }
                     Text("${Fmt.clock(v.startMs, vm.zone)} to ${Fmt.clock(v.endMs, vm.zone)}, ${Fmt.duration(v.endMs - v.startMs)}")
                     Text("Category: ${tree.path(vm.categoryOf(v)).joinToString(" › ") { it.name }}")
+                    if (v.locked) Text("Edited by you, so automatic processing leaves it alone.", color = Quiet, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row {
+                        TextButton(onClick = { editingTimes = v; selected = null }) { Text("Edit times") }
+                        TextButton(onClick = { splitting = v; selected = null }) { Text("Split") }
+                    }
+                    Row {
+                        TextButton(onClick = { moving = v; selected = null }) { Text("Wrong place?") }
+                        TextButton(onClick = { selected = null; onPlace(v.placeId) }) { Text("Place details") }
+                    }
                 }
             },
-            confirmButton = {
-                Row {
-                    TextButton(onClick = { picking = v; selected = null }) { Text("Reclassify") }
-                    TextButton(onClick = { selected = null; onPlace(v.placeId) }) { Text("Place") }
-                }
-            },
+            confirmButton = { TextButton(onClick = { picking = v; selected = null }) { Text("Reclassify") } },
             dismissButton = { TextButton(onClick = { vm.io { vm.repo.deleteVisit(v) }; selected = null }) { Text("Delete") } },
         )
     }
     picking?.let { v ->
         CategoryPickerDialog(tree, "Reclassify this visit", onPick = { vm.io { vm.repo.reclassifyVisit(v, it.id) }; picking = null }, onDismiss = { picking = null })
+    }
+    editingTimes?.let { v ->
+        TimeRangeDialog("Edit times", day, v.startMs, v.endMs, vm.zone,
+            onSave = { s, e -> vm.io { vm.repo.setVisitTimes(v, s, e) }; editingTimes = null },
+            onDismiss = { editingTimes = null })
+    }
+    splitting?.let { v ->
+        SplitDialog(day, v.startMs, v.endMs, vm.zone,
+            onSplit = { at -> vm.io { vm.repo.splitVisit(v, at) }; splitting = null },
+            onDismiss = { splitting = null })
+    }
+    moving?.let { v ->
+        val here = places.firstOrNull { it.id == v.placeId }
+        PlacePickerDialog("Where were you really?", places.filter { it.id != v.placeId }, here?.lat, here?.lon,
+            onPick = { p -> vm.io { vm.repo.changeVisitPlace(v, p.id) }; moving = null },
+            onDismiss = { moving = null })
+    }
+    if (addPlace) {
+        val last = points.lastOrNull()
+        PlacePickerDialog("Add a visit: where?", places, last?.lat, last?.lon,
+            onPick = { p -> addAt = p; addPlace = false },
+            onDismiss = { addPlace = false })
+    }
+    addAt?.let { p ->
+        val noon = vm.startOf(day) + 12 * 3_600_000L
+        TimeRangeDialog("Add a visit to ${p.name}", day, noon, noon + 3_600_000L, vm.zone,
+            onSave = { s, e -> vm.io { vm.repo.addManualVisit(p.id, s, e) }; addAt = null },
+            onDismiss = { addAt = null })
     }
 }

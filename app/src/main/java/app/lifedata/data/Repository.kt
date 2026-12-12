@@ -67,6 +67,25 @@ class Repository(val db: AppDatabase) {
     suspend fun addManualVisit(placeId: Long, startMs: Long, endMs: Long) =
         db.visits().insertAll(listOf(VisitEntity(startMs = startMs, endMs = endMs, placeId = placeId, source = "manual", locked = true)))
 
+    /** New start/end times for one visit; the visit is then kept as you set it. */
+    suspend fun setVisitTimes(visit: VisitEntity, startMs: Long, endMs: Long) =
+        db.visits().update(visit.copy(startMs = startMs, endMs = endMs, locked = true))
+
+    /** Cuts one visit into two at [atMs]; both halves are kept as you set them. */
+    suspend fun splitVisit(visit: VisitEntity, atMs: Long) {
+        if (atMs <= visit.startMs || atMs >= visit.endMs) return
+        db.visits().update(visit.copy(endMs = atMs, locked = true))
+        db.visits().insertAll(listOf(visit.copy(id = 0, startMs = atMs, locked = true, source = "manual")))
+    }
+
+    /** Says this visit was really at another place (only this visit, not the whole place). */
+    suspend fun changeVisitPlace(visit: VisitEntity, placeId: Long) =
+        db.visits().update(visit.copy(placeId = placeId, categoryOverrideId = null, locked = true))
+
+    /** A brand new place from a point on the map, so a missed visit can be added there. */
+    suspend fun addPlace(name: String, lat: Double, lon: Double, categoryId: Long?): Long =
+        db.places().insert(PlaceEntity(name = name, lat = lat, lon = lon, radiusM = 75.0, categoryId = categoryId, categoryUserSet = categoryId != null))
+
     // ---- Export -----------------------------------------------------------------------------
 
     suspend fun exportRows(): List<ExportRow> {

@@ -44,6 +44,8 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build APK
+        env:
+          LIFEDATA_DROPBOX_APP_KEY: ${{ secrets.LIFEDATA_DROPBOX_APP_KEY }}
         run: ./gradlew :app:assembleRelease --no-daemon
 
       - name: Show signing certificate
