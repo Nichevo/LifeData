@@ -59,6 +59,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
     var splitting by remember { mutableStateOf<VisitEntity?>(null) }
     var moving by remember { mutableStateOf<VisitEntity?>(null) }
     var addPlace by remember { mutableStateOf(false) }
+    var noting by remember { mutableStateOf<VisitEntity?>(null) }
     var addAt by remember { mutableStateOf<app.lifedata.data.PlaceEntity?>(null) }
 
     val items: List<Any> = (visits + trips).sortedBy { if (it is VisitEntity) it.startMs else (it as TripEntity).startMs }
@@ -98,6 +99,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
                                 val from = if (item.startMs < dayStart) "${Fmt.clock(item.startMs, vm.zone)} yesterday" else Fmt.clock(item.startMs, vm.zone)
                                 val to = if (item.endMs > dayEnd) "${Fmt.clock(item.endMs, vm.zone)} next day" else Fmt.clock(item.endMs, vm.zone)
                                 Text("$from to $to", color = Quiet, fontSize = 12.5.sp)
+                                item.note?.let { Text(it, color = Ink, fontSize = 12.5.sp, maxLines = 1) }
                             }
                             // Only the part that falls on this day counts here, so the day adds up to 24h.
                             Text(Fmt.duration(minOf(item.endMs, vm.startOf(day.plusDays(1))) - maxOf(item.startMs, vm.startOf(day))), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -135,6 +137,8 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
                     Text("${Fmt.clock(v.startMs, vm.zone)} to ${Fmt.clock(v.endMs, vm.zone)}, ${Fmt.duration(v.endMs - v.startMs)}")
                     Text("Category: ${tree.path(vm.categoryOf(v)).joinToString(" › ") { it.name }}")
                     if (v.locked) Text("Edited by you, so automatic processing leaves it alone.", color = Quiet, fontSize = 12.sp)
+                    v.note?.let { Text("“$it”", Modifier.padding(top = 6.dp), color = Ink, fontSize = 14.sp) }
+                    app.lifedata.ui.VisitPhotos(v.startMs, v.endMs)
                     Spacer(Modifier.height(6.dp))
                     Row {
                         TextButton(onClick = { editingTimes = v; selected = null }) { Text("Edit times") }
@@ -144,6 +148,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
                         TextButton(onClick = { moving = v; selected = null }) { Text("Wrong place?") }
                         TextButton(onClick = { selected = null; onPlace(v.placeId) }) { Text("Place details") }
                     }
+                    TextButton(onClick = { noting = v; selected = null }) { Text(if (v.note == null) "Add a note" else "Edit note") }
                 }
             },
             confirmButton = { TextButton(onClick = { picking = v; selected = null }) { Text("Reclassify") } },
@@ -174,6 +179,16 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
         PlacePickerDialog("Add a visit: where?", places, last?.lat, last?.lon,
             onPick = { p -> addAt = p; addPlace = false },
             onDismiss = { addPlace = false })
+    }
+    noting?.let { v ->
+        var text by remember(v.id) { mutableStateOf(v.note.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { noting = null },
+            title = { Text("Note") },
+            text = { androidx.compose.material3.OutlinedTextField(text, { text = it }, minLines = 3, modifier = Modifier.fillMaxWidth(), placeholder = { Text("What happened here?") }) },
+            confirmButton = { TextButton(onClick = { vm.io { vm.repo.setNote(v, text) }; noting = null }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { noting = null }) { Text("Cancel") } },
+        )
     }
     addAt?.let { p ->
         val noon = vm.startOf(day) + 12 * 3_600_000L

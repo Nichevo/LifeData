@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [PointEntity::class, CategoryEntity::class, PlaceEntity::class, VisitEntity::class, TripEntity::class, ActivityEntity::class, GoalEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -25,7 +25,7 @@ abstract class AppDatabase : RoomDatabase() {
         const val NAME = "lifedata.db"
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -40,6 +40,12 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE places ADD COLUMN city TEXT")
                 db.execSQL("ALTER TABLE places ADD COLUMN country TEXT")
                 db.execSQL("CREATE TABLE IF NOT EXISTS `goals` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `kind` TEXT NOT NULL, `target` REAL NOT NULL, `categoryId` INTEGER, `mode` TEXT, `atMost` INTEGER NOT NULL)")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE visits ADD COLUMN note TEXT")
             }
         }
     }

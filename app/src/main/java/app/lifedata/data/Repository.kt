@@ -115,6 +115,26 @@ class Repository(val db: AppDatabase) {
     suspend fun addPlace(name: String, lat: Double, lon: Double, categoryId: Long?): Long =
         db.places().insert(PlaceEntity(name = name, lat = lat, lon = lon, radiusM = 75.0, categoryId = categoryId, categoryUserSet = categoryId != null))
 
+    suspend fun setNote(visit: VisitEntity, note: String?) =
+        db.visits().update(visit.copy(note = note?.trim()?.ifBlank { null }))
+
+    // ---- Data controls ----------------------------------------------------------------------
+
+    /** Removes everything recorded on one day (visits and trips that start that day, and raw points). */
+    suspend fun deleteDay(fromMs: Long, toMs: Long) {
+        db.visits().deleteStartingBetween(fromMs, toMs)
+        db.trips().deleteStartingBetween(fromMs, toMs)
+        db.points().deleteBetween(fromMs, toMs)
+        db.activities().deleteBetween(fromMs, toMs)
+    }
+
+    /** Raw GPS points older than [days] are deleted; visits and trips are kept. 0 = keep forever. */
+    suspend fun trimPoints(days: Int) {
+        if (days > 0) db.points().deleteOlderThan(System.currentTimeMillis() - days * 86_400_000L)
+    }
+
+    suspend fun deleteEverything() { db.clearAllTables(); seedIfEmpty() }
+
     // ---- Export -----------------------------------------------------------------------------
 
     suspend fun exportRows(): List<ExportRow> {

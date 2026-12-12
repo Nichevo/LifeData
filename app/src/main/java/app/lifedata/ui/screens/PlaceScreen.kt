@@ -126,6 +126,7 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit) {
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(dayFmt.format(Instant.ofEpochMilli(v.startMs).atZone(vm.zone)) + ", " + Fmt.clock(v.startMs, vm.zone) + " to " + Fmt.clock(v.endMs, vm.zone), color = Ink, fontSize = 14.sp)
+                    v.note?.let { Text(it, color = Ink, fontSize = 12.5.sp) }
                     v.categoryOverrideId?.let { Text("Filed under " + tree.path(it).joinToString(" › ") { n -> n.name }, color = Quiet, fontSize = 12.sp) }
                 }
                 Text(Fmt.duration(v.endMs - v.startMs), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)

@@ -55,6 +55,8 @@ data class VisitEntity(
     val source: String = "auto", // auto | import | manual
     /** Manual edits are never overwritten when the day is re-processed. */
     val locked: Boolean = false,
+    /** Your own note about this visit. */
+    val note: String? = null,
 )
 
 @Entity(tableName = "trips", indices = [Index("startMs")])

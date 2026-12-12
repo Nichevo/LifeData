@@ -62,6 +62,8 @@ interface VisitDao {
     @Query("DELETE FROM visits WHERE source = 'auto' AND locked = 0 AND endMs > :from AND startMs < :to")
     suspend fun deleteAutoBetween(from: Long, to: Long)
     @Query("UPDATE visits SET placeId = :into WHERE placeId = :from") suspend fun movePlace(from: Long, into: Long)
+    @Query("DELETE FROM visits WHERE startMs >= :from AND startMs < :to") suspend fun deleteStartingBetween(from: Long, to: Long)
+    @Query("DELETE FROM visits") suspend fun deleteAll()
 }
 
 @Dao
@@ -73,6 +75,7 @@ interface TripDao {
     @Insert suspend fun insertAll(t: List<TripEntity>)
     @Query("DELETE FROM trips WHERE source = 'auto' AND endMs > :from AND startMs < :to")
     suspend fun deleteAutoBetween(from: Long, to: Long)
+    @Query("DELETE FROM trips WHERE startMs >= :from AND startMs < :to") suspend fun deleteStartingBetween(from: Long, to: Long)
 }
 
 @Dao
@@ -80,6 +83,7 @@ interface ActivityDao {
     @Insert suspend fun insert(a: ActivityEntity)
     @Query("SELECT * FROM activities WHERE timeMs >= :from AND timeMs < :to ORDER BY timeMs")
     suspend fun between(from: Long, to: Long): List<ActivityEntity>
+    @Query("DELETE FROM activities WHERE timeMs >= :from AND timeMs < :to") suspend fun deleteBetween(from: Long, to: Long)
 }
 
 @Dao

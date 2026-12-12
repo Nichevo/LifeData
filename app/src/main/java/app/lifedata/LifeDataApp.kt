@@ -31,6 +31,7 @@ class LifeDataApp : Application() {
         appScope.launch {
             repo.seedIfEmpty()
             repo.fixHomeWorkCategories()
+            repo.trimPoints(app.lifedata.ui.screens.DataPrefs.keepPointsDays(this@LifeDataApp))
             // Re-detect the last day on each start so improvements to detection apply to recent data.
             val now = System.currentTimeMillis()
             processor.processWindow(now - 24 * 3_600_000L, now)
