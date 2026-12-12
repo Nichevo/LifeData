@@ -81,6 +81,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val firstRun = !TrackingPrefs(this).enabled
+        intent?.getStringExtra("visitAction")?.let { vm.visitAction.value = it }
         if (DropboxSync(this).isConnected) SyncWorker.schedule(this)
         setContent {
             MaterialTheme(colorScheme = lifeDataColors()) {
@@ -114,7 +115,7 @@ class MainActivity : FragmentActivity() {
                         }
                     },
                 ) { pad ->
-                    NavHost(nav, startDestination = if (firstRun) "setup" else if (intent?.getStringExtra("open") == "trends") "trends" else "today", modifier = Modifier.padding(pad)) {
+                    NavHost(nav, startDestination = if (firstRun) "setup" else when (intent?.getStringExtra("open")) { "trends" -> "trends"; "timeline" -> "timeline"; else -> "today" }, modifier = Modifier.padding(pad)) {
                         composable("setup") { SetupScreen(onDone = { nav.navigate("today") { popUpTo("setup") { inclusive = true } } }) }
                         composable("today") { TodayScreen(vm, onCategory = { id -> nav.navigate("drill/DAY/${vm.day.value.toEpochDay()}/$id") }, onPlace = { nav.navigate("place/$it") }) }
                         composable("timeline") { TimelineScreen(vm, onPlace = { nav.navigate("place/$it") }) }

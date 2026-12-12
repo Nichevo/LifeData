@@ -62,6 +62,14 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
     var noting by remember { mutableStateOf<VisitEntity?>(null) }
     var addAt by remember { mutableStateOf<app.lifedata.data.PlaceEntity?>(null) }
 
+    val visitAction by vm.visitAction.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(visitAction, visits) {
+        val a = visitAction ?: return@LaunchedEffect
+        val current = visits.maxByOrNull { it.endMs } ?: return@LaunchedEffect
+        if (a == "note") noting = current else moving = current
+        vm.visitAction.value = null
+    }
+
     val items: List<Any> = (visits + trips).sortedBy { if (it is VisitEntity) it.startMs else (it as TripEntity).startMs }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {

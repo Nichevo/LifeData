@@ -94,6 +94,8 @@ dependencies {
     implementation("com.dropbox.core:dropbox-android-sdk:7.0.0")
     implementation("com.dropbox.core:dropbox-core-sdk:7.0.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("androidx.glance:glance-appwidget:1.2.0")
+    implementation("androidx.glance:glance-material3:1.2.0")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.fragment:fragment-ktx:1.8.6")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")

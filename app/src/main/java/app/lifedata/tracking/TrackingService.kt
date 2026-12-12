@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import app.lifedata.LifeDataApp
+import app.lifedata.widget.WidgetUpdater
 import app.lifedata.R
 import app.lifedata.core.Geo
 import app.lifedata.data.PointEntity
@@ -119,6 +120,7 @@ class TrackingService : LifecycleService() {
             val from = prefs.lastProcessedMs.takeIf { it > 0 } ?: (now - 24 * 3_600_000L)
             app.processor.processWindow(from, now)
             prefs.lastProcessedMs = now
+            WidgetUpdater.updateAll(this@TrackingService)
             app.namer.nameAll()
         }
     }
@@ -130,6 +132,7 @@ class TrackingService : LifecycleService() {
         app.appScope.launch {
             app.processor.processWindow(prefs.lastProcessedMs.takeIf { it > 0 } ?: (now - 24 * 3_600_000L), now)
             prefs.lastProcessedMs = now
+            WidgetUpdater.updateAll(this@TrackingService)
         }
     }
 

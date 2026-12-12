@@ -36,6 +36,8 @@ class LifeDataApp : Application() {
             val now = System.currentTimeMillis()
             processor.processWindow(now - 24 * 3_600_000L, now)
             namer.nameAll()
+            app.lifedata.widget.WidgetUpdater.updateAll(this@LifeDataApp)
+            runCatching { app.lifedata.widget.WidgetUpdater.publishPreviews(this@LifeDataApp) }
         }
         org.maplibre.android.MapLibre.getInstance(this)
     }

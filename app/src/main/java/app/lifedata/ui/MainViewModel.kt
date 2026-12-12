@@ -54,6 +54,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val rollups: StateFlow<Rollups> = tree.map { Rollups(it, zone) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, Rollups(CategoryTree(CategoryTree.DEFAULTS), zone))
 
+    /** Set by the "Now" widget's buttons: "fix" or "note" for the visit you're in. */
+    val visitAction = MutableStateFlow<String?>(null)
+
     /** The day shown on Today and Timeline. */
     val day = MutableStateFlow(LocalDate.now(zone))
 
