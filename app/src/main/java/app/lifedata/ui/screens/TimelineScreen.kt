@@ -64,7 +64,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
     val items: List<Any> = (visits + trips).sortedBy { if (it is VisitEntity) it.startMs else (it as TripEntity).startMs }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        ScreenTitle("Timeline", day.format(DateTimeFormatter.ofPattern("EEEE d MMMM")))
+        app.lifedata.ui.DayHeader("Timeline", day, java.time.LocalDate.now(vm.zone)) { vm.day.value = it }
         val pins = visits.mapNotNull { v ->
             places.firstOrNull { it.id == v.placeId }?.let { p -> MapPin(p.lat, p.lon, tree.byId[vm.categoryOf(v)]?.colorArgb ?: 0xFF9AA0A6) }
         }

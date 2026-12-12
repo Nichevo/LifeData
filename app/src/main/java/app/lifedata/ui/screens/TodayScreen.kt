@@ -49,14 +49,7 @@ fun TodayScreen(vm: MainViewModel, onCategory: (Long) -> Unit, onPlace: (Long) -
     val dayTotal = totals.sumOf { it.ms }.coerceAtLeast(1)
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp), verticalAlignment = Alignment.Bottom) {
-            Column(Modifier.weight(1f)) {
-                Text(day.format(DateTimeFormatter.ofPattern("EEEE d MMMM")), color = Quiet, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Text(if (isToday) "Today" else day.format(DateTimeFormatter.ofPattern("EEEE")), color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            }
-            IconButton(onClick = { vm.day.value = day.minusDays(1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous day") }
-            IconButton(onClick = { if (!isToday) vm.day.value = day.plusDays(1) }, enabled = !isToday) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next day") }
-        }
+        app.lifedata.ui.DayHeader(null, day, LocalDate.now(vm.zone)) { vm.day.value = it }
 
         val current = visits.lastOrNull()?.takeIf { isToday && now - it.endMs < 30 * 60_000L }
         current?.let { v ->
