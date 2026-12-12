@@ -1,0 +1,118 @@
+package app.lifedata.ui.screens
+
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.lifedata.core.Exporters
+import app.lifedata.tracking.TrackingPrefs
+import app.lifedata.tracking.TrackingService
+import app.lifedata.ui.Card
+import app.lifedata.ui.Fmt
+import app.lifedata.ui.Ink
+import app.lifedata.ui.MainViewModel
+import app.lifedata.ui.Quiet
+import app.lifedata.ui.ScreenTitle
+import app.lifedata.ui.SectionLabel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { TrackingPrefs(context) }
+    var recording by remember { mutableStateOf(prefs.enabled) }
+    val latest by vm.latestPoint.collectAsState()
+    val pointsToday by vm.pointsToday.collectAsState()
+    val importStatus by vm.importStatus.collectAsState()
+    var message by remember { mutableStateOf<String?>(null) }
+
+    fun export(uri: Uri?, make: suspend () -> String) {
+        uri ?: return
+        vm.io {
+            val text = make()
+            withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } }
+            message = "Exported."
+        }
+    }
+    val csv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { u -> export(u) { Exporters.csv(vm.repo.exportRows()) } }
+    val geojson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/geo+json")) { u -> export(u) { Exporters.geoJson(vm.repo.exportRows()) } }
+    val gpx = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/gpx+xml")) { u -> export(u) { Exporters.gpx(vm.repo.exportPoints()) } }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        vm.io { readText(context, uri)?.let { vm.importGoogle(it) } }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+        ScreenTitle("Your data")
+        Card {
+            Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Recording", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        if (recording) "Mode: ${prefs.mode.lowercase()}, $pointsToday points today" + (latest?.let { ", last fix " + Fmt.clock(it.timeMs, vm.zone) } ?: "")
+                        else "Off", color = Quiet, fontSize = 12.5.sp,
+                    )
+                }
+                Switch(recording, {
+                    recording = it
+                    if (it) TrackingService.start(context) else TrackingService.start(context, TrackingService.ACTION_STOP)
+                })
+            }
+            OutlinedButton(onClick = onSetup, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) { Text("Setup guide: permissions and battery") }
+        }
+
+        SectionLabel("Master copy")
+        Card {
+            Text("Everything is stored on this phone and works offline. Copies only go where you send them.",
+                Modifier.padding(14.dp), color = Ink, fontSize = 14.sp)
+        }
+
+        SectionLabel("Export now")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { csv.launch("lifedata.csv") }, modifier = Modifier.weight(1f)) { Text("CSV") }
+            OutlinedButton(onClick = { geojson.launch("lifedata.geojson") }, modifier = Modifier.weight(1f)) { Text("GeoJSON") }
+            OutlinedButton(onClick = { gpx.launch("lifedata.gpx") }, modifier = Modifier.weight(1f)) { Text("GPX") }
+        }
+        Text("Tip: save straight into your Dropbox folder from the file picker. Automatic Dropbox sync is next.",
+            Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp)
+
+        SectionLabel("Import")
+        Card {
+            Text("Google Timeline file", Modifier.padding(start = 14.dp, top = 10.dp), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text("On your phone: Settings › Location › Location services › Timeline › Export Timeline data. Old Google Takeout files work too.",
+                Modifier.padding(horizontal = 14.dp, vertical = 4.dp), color = Quiet, fontSize = 12.5.sp)
+            OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.fillMaxWidth().padding(14.dp)) { Text("Choose file") }
+            importStatus?.let { Text(it, Modifier.padding(start = 14.dp, bottom = 10.dp), color = Ink, fontSize = 13.sp) }
+        }
+        message?.let { Text(it, Modifier.padding(vertical = 8.dp), color = Quiet) }
+    }
+}
+
+private suspend fun readText(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+    context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+}

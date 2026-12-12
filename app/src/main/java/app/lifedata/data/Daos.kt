@@ -1,0 +1,78 @@
+package app.lifedata.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface PointDao {
+    @Insert suspend fun insertAll(points: List<PointEntity>)
+    @Query("SELECT * FROM points WHERE timeMs >= :from AND timeMs < :to ORDER BY timeMs")
+    suspend fun between(from: Long, to: Long): List<PointEntity>
+    @Query("SELECT * FROM points ORDER BY timeMs DESC LIMIT 1")
+    fun latest(): Flow<PointEntity?>
+    @Query("SELECT COUNT(*) FROM points WHERE timeMs >= :from")
+    fun countSince(from: Long): Flow<Int>
+    @Query("DELETE FROM points WHERE timeMs >= :from AND timeMs < :to")
+    suspend fun deleteBetween(from: Long, to: Long)
+    @Query("DELETE FROM points WHERE timeMs < :before AND source = 'phone'")
+    suspend fun deleteOlderThan(before: Long)
+}
+
+@Dao
+interface CategoryDao {
+    @Query("SELECT * FROM categories ORDER BY id") fun all(): Flow<List<CategoryEntity>>
+    @Query("SELECT * FROM categories ORDER BY id") suspend fun allNow(): List<CategoryEntity>
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertAll(c: List<CategoryEntity>)
+    @Insert suspend fun insert(c: CategoryEntity): Long
+    @Query("SELECT COUNT(*) FROM categories") suspend fun count(): Int
+}
+
+@Dao
+interface PlaceDao {
+    @Query("SELECT * FROM places") fun all(): Flow<List<PlaceEntity>>
+    @Query("SELECT * FROM places") suspend fun allNow(): List<PlaceEntity>
+    @Query("SELECT * FROM places WHERE id = :id") fun byId(id: Long): Flow<PlaceEntity?>
+    @Query("SELECT * FROM places WHERE googlePlaceId = :gid LIMIT 1") suspend fun byGoogleId(gid: String): PlaceEntity?
+    @Insert suspend fun insert(p: PlaceEntity): Long
+    @Update suspend fun update(p: PlaceEntity)
+    @Query("DELETE FROM places WHERE id = :id") suspend fun delete(id: Long)
+}
+
+@Dao
+interface VisitDao {
+    @Query("SELECT * FROM visits WHERE endMs > :from AND startMs < :to ORDER BY startMs")
+    fun between(from: Long, to: Long): Flow<List<VisitEntity>>
+    @Query("SELECT * FROM visits WHERE endMs > :from AND startMs < :to ORDER BY startMs")
+    suspend fun betweenNow(from: Long, to: Long): List<VisitEntity>
+    @Query("SELECT * FROM visits ORDER BY startMs") fun all(): Flow<List<VisitEntity>>
+    @Query("SELECT * FROM visits ORDER BY startMs") suspend fun allNow(): List<VisitEntity>
+    @Query("SELECT * FROM visits WHERE placeId = :placeId ORDER BY startMs DESC") fun forPlace(placeId: Long): Flow<List<VisitEntity>>
+    @Insert suspend fun insertAll(v: List<VisitEntity>)
+    @Update suspend fun update(v: VisitEntity)
+    @Query("DELETE FROM visits WHERE id = :id") suspend fun delete(id: Long)
+    @Query("DELETE FROM visits WHERE source = 'auto' AND locked = 0 AND endMs > :from AND startMs < :to")
+    suspend fun deleteAutoBetween(from: Long, to: Long)
+    @Query("UPDATE visits SET placeId = :into WHERE placeId = :from") suspend fun movePlace(from: Long, into: Long)
+}
+
+@Dao
+interface TripDao {
+    @Query("SELECT * FROM trips WHERE endMs > :from AND startMs < :to ORDER BY startMs")
+    fun between(from: Long, to: Long): Flow<List<TripEntity>>
+    @Query("SELECT * FROM trips ORDER BY startMs") fun all(): Flow<List<TripEntity>>
+    @Query("SELECT * FROM trips ORDER BY startMs") suspend fun allNow(): List<TripEntity>
+    @Insert suspend fun insertAll(t: List<TripEntity>)
+    @Query("DELETE FROM trips WHERE source = 'auto' AND endMs > :from AND startMs < :to")
+    suspend fun deleteAutoBetween(from: Long, to: Long)
+}
+
+@Dao
+interface ActivityDao {
+    @Insert suspend fun insert(a: ActivityEntity)
+    @Query("SELECT * FROM activities WHERE timeMs >= :from AND timeMs < :to ORDER BY timeMs")
+    suspend fun between(from: Long, to: Long): List<ActivityEntity>
+}

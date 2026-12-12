@@ -1,0 +1,82 @@
+package app.lifedata.data
+
+import app.lifedata.core.CategoryNode
+import app.lifedata.core.CategoryTree
+import app.lifedata.core.ExportRow
+import app.lifedata.core.GeoPoint
+import app.lifedata.core.TimeEntry
+import app.lifedata.core.TravelMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+
+class Repository(val db: AppDatabase) {
+
+    val tree: Flow<CategoryTree> = db.categories().all().map { list ->
+        CategoryTree(list.map { CategoryNode(it.id, it.name, it.parentId, it.colorArgb) })
+    }
+
+    val places: Flow<List<PlaceEntity>> = db.places().all()
+
+    /** Everything as category-tagged time, the input for every summary screen. */
+    val timeEntries: Flow<List<TimeEntry>> = combine(db.visits().all(), db.trips().all(), places) { visits, trips, places ->
+        val placeCat = places.associate { it.id to it.categoryId }
+        visits.map { v ->
+            TimeEntry(v.startMs, v.endMs, v.categoryOverrideId ?: placeCat[v.placeId] ?: CategoryTree.OTHER_ID, v.placeId)
+        } + trips.map { t -> TimeEntry(t.startMs, t.endMs, CategoryTree.TRAVEL_ID, null) }
+    }
+
+    suspend fun seedIfEmpty() {
+        if (db.categories().count() == 0) {
+            db.categories().insertAll(CategoryTree.DEFAULTS.map { CategoryEntity(it.id, it.name, it.parentId, it.colorArgb) })
+        }
+    }
+
+    // ---- Corrections ------------------------------------------------------------------------
+
+    suspend fun reclassifyVisit(visit: VisitEntity, categoryId: Long) =
+        db.visits().update(visit.copy(categoryOverrideId = categoryId, locked = true))
+
+    suspend fun deleteVisit(visit: VisitEntity) = db.visits().delete(visit.id)
+
+    suspend fun updatePlace(place: PlaceEntity) = db.places().update(place)
+
+    /** Merge [from] into [into]: all its visits move over and [from] is removed. */
+    suspend fun mergePlaces(from: PlaceEntity, into: PlaceEntity) {
+        db.visits().movePlace(from.id, into.id)
+        db.places().delete(from.id)
+    }
+
+    suspend fun addGroup(name: String, parentId: Long, colorArgb: Long): Long =
+        db.categories().insert(CategoryEntity(name = name, parentId = parentId, colorArgb = colorArgb))
+
+    suspend fun addManualVisit(placeId: Long, startMs: Long, endMs: Long) =
+        db.visits().insertAll(listOf(VisitEntity(startMs = startMs, endMs = endMs, placeId = placeId, source = "manual", locked = true)))
+
+    // ---- Export -----------------------------------------------------------------------------
+
+    suspend fun exportRows(): List<ExportRow> {
+        val places = db.places().allNow().associateBy { it.id }
+        val cats = db.categories().allNow()
+        val tree = CategoryTree(cats.map { CategoryNode(it.id, it.name, it.parentId, it.colorArgb) })
+        fun pathName(id: Long?) = id?.let { tree.path(it).joinToString(" > ") { n -> n.name } }
+        val visits = db.visits().allNow().map { v ->
+            val p = places[v.placeId]
+            val hide = p?.isPrivate == true
+            ExportRow("visit", v.startMs, v.endMs, if (hide) "Private place" else p?.name,
+                pathName(v.categoryOverrideId ?: p?.categoryId), null, null,
+                if (hide) null else p?.lat, if (hide) null else p?.lon)
+        }
+        val trips = db.trips().allNow().map { t ->
+            ExportRow("trip", t.startMs, t.endMs, null, "Travel", runCatching { TravelMode.valueOf(t.mode) }.getOrNull(), t.distanceM, null, null)
+        }
+        return (visits + trips).sortedBy { it.startMs }
+    }
+
+    /** Raw points for GPX, with anything inside a private zone left out. */
+    suspend fun exportPoints(from: Long = 0, to: Long = Long.MAX_VALUE): List<GeoPoint> {
+        val privates = db.places().allNow().filter { it.isPrivate }
+        return db.points().between(from, to).map { GeoPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps) }
+            .filter { p -> privates.none { z -> app.lifedata.core.Geo.distanceM(p.lat, p.lon, z.lat, z.lon) <= z.radiusM + 50 } }
+    }
+}

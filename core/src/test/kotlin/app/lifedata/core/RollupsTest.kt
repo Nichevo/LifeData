@@ -1,0 +1,62 @@
+package app.lifedata.core
+
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class RollupsTest {
+    private val zone = ZoneId.of("Pacific/Auckland")
+    private val tree = CategoryTree(CategoryTree.DEFAULTS + CategoryNode(9, "Hardware", 5, 0))
+    private val r = Rollups(tree, zone)
+    private val hour = 3_600_000L
+
+    private fun at(date: String, h: Int) = LocalDate.parse(date).atStartOfDay(zone).toInstant().toEpochMilli() + h * hour
+    private fun e(date: String, from: Int, to: Int, cat: Long, place: Long? = null) = TimeEntry(at(date, from), at(date, to), cat, place)
+
+    @Test
+    fun `week totals compare with last week and nest groups under their category`() {
+        val entries = listOf(
+            e("2026-12-07", 9, 17, 2), // Mon work 8h
+            e("2026-12-08", 9, 15, 2), // Tue work 6h
+            e("2026-12-12", 10, 11, 8, place = 100), // Sat supermarket 1h
+            e("2026-12-12", 11, 13, 9, place = 200), // Sat hardware 2h
+            e("2026-11-30", 9, 19, 2), // last week work 10h
+        )
+        val totals = r.totals(entries, LocalDate.parse("2026-12-12"), Period.WEEK).associateBy { it.category.name }
+        assertEquals(14 * hour, totals["Work"]!!.ms)
+        assertEquals(10 * hour, totals["Work"]!!.previousMs)
+        assertEquals(3 * hour, totals["Shopping"]!!.ms)
+
+        val shopping = r.totals(entries, LocalDate.parse("2026-12-12"), Period.WEEK, parentId = 5).associateBy { it.category.name }
+        assertEquals(1 * hour, shopping["Supermarkets"]!!.ms)
+        assertEquals(2 * hour, shopping["Hardware"]!!.ms)
+
+        assertEquals(mapOf(100L to hour), r.placeTotals(entries, LocalDate.parse("2026-12-12"), Period.WEEK, 8))
+    }
+
+    @Test
+    fun `a visit across midnight is split between days`() {
+        val entry = TimeEntry(at("2026-12-10", 22), at("2026-12-11", 7), 1, null)
+        assertEquals(2 * hour, r.totals(listOf(entry), LocalDate.parse("2026-12-10"), Period.DAY).first().ms)
+        assertEquals(7 * hour, r.totals(listOf(entry), LocalDate.parse("2026-12-11"), Period.DAY).first().ms)
+    }
+
+    @Test
+    fun `history returns oldest first`() {
+        val entries = listOf(e("2026-10-05", 9, 10, 4), e("2026-12-01", 9, 12, 4))
+        val h = r.history(entries, LocalDate.parse("2026-12-12"), Period.MONTH, 4, count = 3)
+        assertEquals(listOf(1 * hour, 0L, 3 * hour), h.map { it.second })
+        assertEquals(LocalDate.parse("2026-10-01"), h.first().first.start)
+    }
+
+    @Test
+    fun `part-finished week compares against same point last week`() {
+        val entries = listOf(e("2026-12-07", 9, 10, 4), e("2026-12-03", 9, 10, 4), e("2026-12-05", 9, 10, 4))
+        // "Now" is Monday 8 Dec 9am NZ: last week only counts up to Monday 9am too.
+        val now = at("2026-12-08", 9)
+        val t = r.totals(entries, LocalDate.parse("2026-12-08"), Period.WEEK, upToMs = now).first { it.category.id == 4L }
+        assertEquals(hour, t.ms)
+        assertEquals(0L, t.previousMs)
+    }
+}

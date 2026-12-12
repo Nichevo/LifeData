@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">LifeData</string>
+    <string name="channel_tracking">Recording</string>
+    <string name="notification_recording">LifeData is recording your day</string>
+</resources>

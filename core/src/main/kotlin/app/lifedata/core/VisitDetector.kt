@@ -1,0 +1,116 @@
+package app.lifedata.core
+
+/**
+ * Turns a time-ordered stream of location fixes into visits (stays) and trips.
+ *
+ * A visit is a run of fixes that all fall within [stayRadiusM] of their running centre
+ * for at least [minStayMs]. Gaps in recording are common (the recorder deliberately
+ * switches GPS off while you are still), so a gap is treated as part of the visit as
+ * long as the next fix is still within the radius.
+ */
+class VisitDetector(
+    private val stayRadiusM: Double = 100.0,
+    private val minStayMs: Long = 5 * 60_000L,
+    /** Fixes less accurate than this are ignored. */
+    private val maxAccuracyM: Float = 150f,
+) {
+    fun detect(input: List<GeoPoint>): List<Segment> {
+        val points = input.filter { it.accuracyM <= maxAccuracyM }.sortedBy { it.timeMs }
+        if (points.isEmpty()) return emptyList()
+
+        val segments = mutableListOf<Segment>()
+        val tripBuffer = mutableListOf<GeoPoint>()
+        var i = 0
+        while (i < points.size) {
+            val cluster = growCluster(points, i)
+            val stayMs = cluster.last().timeMs - cluster.first().timeMs
+            if (stayMs >= minStayMs) {
+                flushTrip(tripBuffer, endPoint = cluster.first(), into = segments)
+                segments += toVisit(cluster)
+                tripBuffer.clear()
+                tripBuffer += cluster.last() // trip starts where the visit ended
+                i += cluster.size
+            } else {
+                tripBuffer += points[i]
+                i++
+            }
+        }
+        // Trailing movement with no visit after it is still a trip in progress.
+        if (tripBuffer.size >= 2) flushTrip(tripBuffer, endPoint = null, into = segments)
+        return mergeAdjacentVisits(segments)
+    }
+
+    private fun growCluster(points: List<GeoPoint>, start: Int): List<GeoPoint> {
+        var latSum = points[start].lat
+        var lonSum = points[start].lon
+        var end = start + 1
+        while (end < points.size) {
+            val n = end - start
+            val cLat = latSum / n
+            val cLon = lonSum / n
+            val p = points[end]
+            if (Geo.distanceM(cLat, cLon, p.lat, p.lon) > stayRadiusM) break
+            latSum += p.lat
+            lonSum += p.lon
+            end++
+        }
+        return points.subList(start, end)
+    }
+
+    private fun toVisit(cluster: List<GeoPoint>): VisitSegment {
+        // Weight by accuracy so one poor fix doesn't drag the centre.
+        var wSum = 0.0; var lat = 0.0; var lon = 0.0
+        for (p in cluster) {
+            val w = 1.0 / (p.accuracyM.coerceAtLeast(5f).toDouble())
+            wSum += w; lat += p.lat * w; lon += p.lon * w
+        }
+        lat /= wSum; lon /= wSum
+        val radius = cluster.map { Geo.distanceM(lat, lon, it.lat, it.lon) }.sorted()
+            .let { it[(it.size * 0.9).toInt().coerceAtMost(it.size - 1)] }
+        return VisitSegment(cluster.first().timeMs, cluster.last().timeMs, lat, lon, radius, cluster.size)
+    }
+
+    private fun flushTrip(buffer: List<GeoPoint>, endPoint: GeoPoint?, into: MutableList<Segment>) {
+        val pts = if (endPoint != null) buffer + endPoint else buffer
+        if (pts.size < 2) return
+        val start = pts.first().timeMs
+        val end = pts.last().timeMs
+        if (end <= start) return
+        val dist = Geo.pathLengthM(pts)
+        into += TripSegment(start, end, dist, TravelModes.guess(dist, end - start, pts), pts)
+    }
+
+    private fun mergeAdjacentVisits(segments: List<Segment>): List<Segment> {
+        val out = mutableListOf<Segment>()
+        for (s in segments) {
+            val prev = out.lastOrNull()
+            if (prev is VisitSegment && s is VisitSegment &&
+                Geo.distanceM(prev.lat, prev.lon, s.lat, s.lon) <= stayRadiusM
+            ) {
+                out[out.lastIndex] = prev.copy(endMs = s.endMs, pointCount = prev.pointCount + s.pointCount)
+            } else if (prev is VisitSegment && s is TripSegment && s.distanceM < stayRadiusM / 2) {
+                // A tiny "trip" is GPS jitter at the same place: fold it into the visit.
+                out[out.lastIndex] = prev.copy(endMs = s.endMs)
+            } else {
+                out += s
+            }
+        }
+        return out
+    }
+}
+
+object TravelModes {
+    /** Rough guess from speed, used when Android's activity recognition gave no answer. */
+    fun guess(distanceM: Double, durationMs: Long, points: List<GeoPoint>): TravelMode {
+        if (durationMs <= 0) return TravelMode.UNKNOWN
+        val avg = distanceM / (durationMs / 1000.0)
+        val top = points.mapNotNull { it.speedMps }.maxOrNull()?.toDouble() ?: avg
+        return when {
+            avg > 50 || top > 80 -> TravelMode.FLYING
+            avg > 7 || top > 12 -> TravelMode.DRIVING
+            avg > 2.5 -> TravelMode.CYCLING
+            avg > 0.3 -> TravelMode.WALKING
+            else -> TravelMode.UNKNOWN
+        }
+    }
+}

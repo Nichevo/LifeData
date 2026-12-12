@@ -1,0 +1,120 @@
+package app.lifedata.core
+
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
+
+enum class Period { DAY, WEEK, MONTH, YEAR }
+
+/** A stretch of time attributed to a category and (for visits) a place. */
+data class TimeEntry(val startMs: Long, val endMs: Long, val categoryId: Long, val placeId: Long?)
+
+data class PeriodRange(val start: LocalDate, val endExclusive: LocalDate) {
+    fun startMs(zone: ZoneId) = start.atStartOfDay(zone).toInstant().toEpochMilli()
+    fun endMs(zone: ZoneId) = endExclusive.atStartOfDay(zone).toInstant().toEpochMilli()
+}
+
+data class CategoryTotal(
+    val category: CategoryNode,
+    val ms: Long,
+    val previousMs: Long,
+) {
+    val deltaMs: Long get() = ms - previousMs
+}
+
+/**
+ * Rolls raw time entries up into day/week/month/year totals, compares them with the
+ * previous period, and builds the history used by the "how it changed" charts.
+ * Works at any level of the category tree, which is what powers drill-down.
+ */
+class Rollups(
+    private val tree: CategoryTree,
+    private val zone: ZoneId,
+    private val weekStart: DayOfWeek = DayOfWeek.MONDAY,
+) {
+    fun rangeContaining(date: LocalDate, period: Period): PeriodRange = when (period) {
+        Period.DAY -> PeriodRange(date, date.plusDays(1))
+        Period.WEEK -> {
+            val s = date.with(TemporalAdjusters.previousOrSame(weekStart))
+            PeriodRange(s, s.plusWeeks(1))
+        }
+        Period.MONTH -> {
+            val s = date.withDayOfMonth(1)
+            PeriodRange(s, s.plusMonths(1))
+        }
+        Period.YEAR -> {
+            val s = date.withDayOfYear(1)
+            PeriodRange(s, s.plusYears(1))
+        }
+    }
+
+    fun previous(range: PeriodRange, period: Period): PeriodRange =
+        rangeContaining(range.start.minusDays(1), period)
+
+    /** Milliseconds of [entry] that fall inside [range]. Entries crossing a boundary are split. */
+    fun overlapMs(entry: TimeEntry, range: PeriodRange): Long {
+        val s = maxOf(entry.startMs, range.startMs(zone))
+        val e = minOf(entry.endMs, range.endMs(zone))
+        return (e - s).coerceAtLeast(0)
+    }
+
+    /**
+     * Totals for the children of [parentId] (or the top-level categories when null).
+     * Time recorded against a deeper group counts toward the child that contains it.
+     * [upTo] caps the current period at "now", and the previous period is capped at
+     * the same offset so a part-finished week is compared fairly.
+     */
+    fun totals(
+        entries: List<TimeEntry>,
+        date: LocalDate,
+        period: Period,
+        parentId: Long? = null,
+        upToMs: Long? = null,
+    ): List<CategoryTotal> {
+        val cur = rangeContaining(date, period)
+        val prev = previous(cur, period)
+        val curEnd = upToMs?.coerceAtMost(cur.endMs(zone)) ?: cur.endMs(zone)
+        val elapsed = curEnd - cur.startMs(zone)
+        val prevEnd = (prev.startMs(zone) + elapsed).coerceAtMost(prev.endMs(zone))
+
+        val nodes = if (parentId == null) tree.roots() else tree.childrenOf(parentId)
+        return nodes.map { node ->
+            val inNode = entries.filter { tree.isWithin(it.categoryId, node.id) }
+            CategoryTotal(
+                node,
+                inNode.sumOf { clipMs(it, cur.startMs(zone), curEnd) },
+                inNode.sumOf { clipMs(it, prev.startMs(zone), prevEnd) },
+            )
+        }.sortedByDescending { it.ms }
+    }
+
+    /** Time per place inside a category (or group) for one period; the last drill-down level. */
+    fun placeTotals(entries: List<TimeEntry>, date: LocalDate, period: Period, categoryId: Long): Map<Long, Long> {
+        val r = rangeContaining(date, period)
+        return entries.filter { it.placeId != null && tree.isWithin(it.categoryId, categoryId) }
+            .groupBy { it.placeId!! }
+            .mapValues { (_, list) -> list.sumOf { overlapMs(it, r) } }
+            .filterValues { it > 0 }
+    }
+
+    /** The last [count] periods' totals for one category, oldest first. */
+    fun history(entries: List<TimeEntry>, date: LocalDate, period: Period, categoryId: Long, count: Int): List<Pair<PeriodRange, Long>> {
+        val inCat = entries.filter { tree.isWithin(it.categoryId, categoryId) }
+        val out = ArrayList<Pair<PeriodRange, Long>>(count)
+        var r = rangeContaining(date, period)
+        repeat(count) {
+            out += r to inCat.sumOf { overlapMs(it, r) }
+            r = previous(r, period)
+        }
+        return out.reversed()
+    }
+
+    private fun clipMs(e: TimeEntry, start: Long, end: Long) =
+        (minOf(e.endMs, end) - maxOf(e.startMs, start)).coerceAtLeast(0)
+
+    companion object {
+        fun localDate(ms: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+    }
+}

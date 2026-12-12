@@ -1,0 +1,70 @@
+package app.lifedata.data
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/** Raw location fix. Kept so visits can be recomputed and exported as GPX. */
+@Entity(tableName = "points", indices = [Index("timeMs")])
+data class PointEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val timeMs: Long,
+    val lat: Double,
+    val lon: Double,
+    val accuracyM: Float,
+    val speedMps: Float?,
+    val source: String = "phone", // phone | import
+)
+
+@Entity(tableName = "categories")
+data class CategoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val parentId: Long?,
+    val colorArgb: Long,
+)
+
+@Entity(tableName = "places", indices = [Index("googlePlaceId")])
+data class PlaceEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    val radiusM: Double,
+    val categoryId: Long?,
+    val googlePlaceId: String? = null,
+    /** Private zone: time is recorded here but the exact location is never exported or synced. */
+    val isPrivate: Boolean = false,
+)
+
+@Entity(tableName = "visits", indices = [Index("startMs"), Index("placeId")])
+data class VisitEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val startMs: Long,
+    val endMs: Long,
+    val placeId: Long,
+    /** Set when the user reclassifies just this one visit. */
+    val categoryOverrideId: Long? = null,
+    val source: String = "auto", // auto | import | manual
+    /** Manual edits are never overwritten when the day is re-processed. */
+    val locked: Boolean = false,
+)
+
+@Entity(tableName = "trips", indices = [Index("startMs")])
+data class TripEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val startMs: Long,
+    val endMs: Long,
+    val distanceM: Double,
+    val mode: String,
+    val source: String = "auto",
+)
+
+/** Android activity-recognition transitions, used to label trips (walk, car, bike). */
+@Entity(tableName = "activities", indices = [Index("timeMs")])
+data class ActivityEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val timeMs: Long,
+    val type: String,
+    val entering: Boolean,
+)
