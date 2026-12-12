@@ -94,9 +94,13 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
                             Box(Modifier.width(6.dp).height(36.dp).background(color, RoundedCornerShape(3.dp)))
                             Column(Modifier.weight(1f)) {
                                 Text(if (place?.isPrivate == true) "${place.name} (private)" else place?.name ?: "Unknown place", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                Text("${Fmt.clock(item.startMs, vm.zone)} to ${Fmt.clock(item.endMs, vm.zone)}", color = Quiet, fontSize = 12.5.sp)
+                                val dayStart = vm.startOf(day); val dayEnd = vm.startOf(day.plusDays(1))
+                                val from = if (item.startMs < dayStart) "${Fmt.clock(item.startMs, vm.zone)} yesterday" else Fmt.clock(item.startMs, vm.zone)
+                                val to = if (item.endMs > dayEnd) "${Fmt.clock(item.endMs, vm.zone)} next day" else Fmt.clock(item.endMs, vm.zone)
+                                Text("$from to $to", color = Quiet, fontSize = 12.5.sp)
                             }
-                            Text(Fmt.duration(item.endMs - item.startMs), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            // Only the part that falls on this day counts here, so the day adds up to 24h.
+                            Text(Fmt.duration(minOf(item.endMs, vm.startOf(day.plusDays(1))) - maxOf(item.startMs, vm.startOf(day))), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     is TripEntity -> Row(
