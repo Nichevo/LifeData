@@ -18,7 +18,7 @@ val hasReleaseKey = signingProps.getProperty("storeFile")?.let { file(it).exists
 
 android {
     namespace = "app.lifedata"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.lifedata"
