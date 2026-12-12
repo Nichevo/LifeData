@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -54,3 +57,14 @@ jobs:
           name: lifedata-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Publish as the "latest" test release
+        if: github.event_name != 'pull_request' && (github.ref_name == 'main' || github.ref_name == 'mvp') && env.LIFEDATA_KEYSTORE_PATH != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/*.apk lifedata.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest lifedata.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Latest test build (${GITHUB_REF_NAME}, run ${GITHUB_RUN_NUMBER})" \
+            --notes "Signed test build from ${GITHUB_SHA}. Install lifedata.apk on your phone."
