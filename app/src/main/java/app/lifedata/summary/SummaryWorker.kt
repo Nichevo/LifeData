@@ -17,6 +17,7 @@ import app.lifedata.LifeDataApp
 import app.lifedata.R
 import app.lifedata.core.CategoryNode
 import app.lifedata.core.CategoryTree
+import app.lifedata.core.Goal
 import app.lifedata.core.GoalKind
 import app.lifedata.core.Goals
 import app.lifedata.core.Period
@@ -62,7 +63,7 @@ class SummaryWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val goals = db.goals().allNow().map { it.toGoal() }.map { g ->
             "" to Goals.progress(g, entries, trips, tree, range)
         }
-        val km = Goals.progress(app.lifedata.core.Goal(0, GoalKind.DISTANCE, 1.0), entries, trips, tree, range).value
+        val km = Goals.progress(Goal(0, GoalKind.DISTANCE, 1.0), entries, trips, tree, range).value
         val (title, body) = WeeklySummary.text(totals, goals, km, Fmt::duration)
 
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
