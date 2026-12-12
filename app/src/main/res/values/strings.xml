@@ -5,7 +5,7 @@
     <string name="widget_today_desc">Today so far: a donut of where your time went, with the top three.</string>
     <string name="widget_now_desc">Where you are now and how long you\'ve been there.</string>
     <string name="widget_goals_desc">Progress on your weekly goals.</string>
-    <string name="widget_week_desc">This week\\'s totals by category, and the change from last week.</string>
+    <string name="widget_week_desc">This week\'s totals by category, and the change from last week.</string>
     <string name="widget_month_desc">This month at a glance: darker days are days spent out.</string>
     <string name="widget_travel_desc">Distance walked, cycled and driven this month, and the change.</string>
     <string name="widget_nowfix_desc">Where you are now, with buttons to fix the place or add a note.</string>
