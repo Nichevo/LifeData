@@ -79,7 +79,7 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit) {
                 pins = listOf(MapPin(place.lat, place.lon, place.categoryId?.let { tree.byId[it]?.colorArgb } ?: 0xFF9AA0A6, highlight = true)),
                 modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)).padding(bottom = 0.dp),
             )
-            place.osmType?.takeIf { it != "none" }?.let { Text(it.replace('/', ' · ').replace('_', ' '), Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp) }
+            place.osmType?.takeIf { it != "none" }?.let { Text(it.replace("/", " · ").replace('_', ' '), Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp) }
             OutlinedTextField(
                 name, { name = it }, label = { Text("Name") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
