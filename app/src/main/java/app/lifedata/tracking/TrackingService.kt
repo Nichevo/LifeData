@@ -117,6 +117,7 @@ class TrackingService : LifecycleService() {
             val from = prefs.lastProcessedMs.takeIf { it > 0 } ?: (now - 24 * 3_600_000L)
             app.processor.processWindow(from, now)
             prefs.lastProcessedMs = now
+            app.namer.nameAll()
         }
     }
 

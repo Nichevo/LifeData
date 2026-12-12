@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -33,6 +35,8 @@ import androidx.compose.ui.unit.sp
 import app.lifedata.data.TripEntity
 import app.lifedata.data.VisitEntity
 import app.lifedata.ui.CategoryPickerDialog
+import app.lifedata.ui.DayMap
+import app.lifedata.ui.MapPin
 import app.lifedata.ui.Fmt
 import app.lifedata.ui.Ink
 import app.lifedata.ui.Line
@@ -48,6 +52,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
     val trips by vm.dayTrips.collectAsState()
     val places by vm.places.collectAsState()
     val tree by vm.tree.collectAsState()
+    val points by vm.dayPoints.collectAsState()
     var selected by remember { mutableStateOf<VisitEntity?>(null) }
     var picking by remember { mutableStateOf<VisitEntity?>(null) }
 
@@ -55,6 +60,15 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
 
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         ScreenTitle("Timeline", day.format(DateTimeFormatter.ofPattern("EEEE d MMMM")))
+        val pins = visits.mapNotNull { v ->
+            places.firstOrNull { it.id == v.placeId }?.let { p -> MapPin(p.lat, p.lon, tree.byId[vm.categoryOf(v)]?.colorArgb ?: 0xFF9AA0A6) }
+        }
+        DayMap(
+            route = points.filter { it.accuracyM <= 100 }.map { it.lat to it.lon },
+            pins = pins,
+            modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp)),
+        )
+        Spacer(Modifier.height(12.dp))
         if (items.isEmpty()) {
             Text("No visits yet for this day.", color = Quiet)
             TextButton(onClick = { vm.reprocessDay() }) { Text("Re-check recorded points") }
@@ -96,7 +110,20 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
         AlertDialog(
             onDismissRequest = { selected = null },
             title = { Text(place?.name ?: "Visit") },
-            text = { Text("${Fmt.clock(v.startMs, vm.zone)} to ${Fmt.clock(v.endMs, vm.zone)}, ${Fmt.duration(v.endMs - v.startMs)}\nCategory: ${tree.path(vm.categoryOf(v)).joinToString(" › ") { it.name }}") },
+            text = {
+                Column {
+                    place?.let { p ->
+                        DayMap(
+                            route = points.filter { it.timeMs in v.startMs..v.endMs && it.accuracyM <= 100 }.map { it.lat to it.lon },
+                            pins = listOf(MapPin(p.lat, p.lon, tree.byId[vm.categoryOf(v)]?.colorArgb ?: 0xFF9AA0A6, highlight = true)),
+                            modifier = Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(12.dp)),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    Text("${Fmt.clock(v.startMs, vm.zone)} to ${Fmt.clock(v.endMs, vm.zone)}, ${Fmt.duration(v.endMs - v.startMs)}")
+                    Text("Category: ${tree.path(vm.categoryOf(v)).joinToString(" › ") { it.name }}")
+                }
+            },
             confirmButton = {
                 Row {
                     TextButton(onClick = { picking = v; selected = null }) { Text("Reclassify") }

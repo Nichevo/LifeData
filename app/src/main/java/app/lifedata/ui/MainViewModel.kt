@@ -64,12 +64,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun reprocessDay() = io {
         val d = day.value
         app.processor.processWindow(startOf(d), minOf(startOf(d.plusDays(1)), System.currentTimeMillis()))
+        app.namer.nameAll()
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val dayPoints = day.flatMapLatest { d -> app.db.points().betweenFlow(startOf(d), startOf(d.plusDays(1))) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val importStatus = MutableStateFlow<String?>(null)
 
     fun importGoogle(text: String) = io {
         importStatus.value = "Importing…"
         importStatus.value = runCatching { app.processor.importGoogle(text) }.getOrElse { "Import failed: ${it.message}" }
+        app.namer.nameAll()
     }
 }

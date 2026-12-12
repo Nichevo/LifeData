@@ -12,6 +12,8 @@ interface PointDao {
     @Insert suspend fun insertAll(points: List<PointEntity>)
     @Query("SELECT * FROM points WHERE timeMs >= :from AND timeMs < :to ORDER BY timeMs")
     suspend fun between(from: Long, to: Long): List<PointEntity>
+    @Query("SELECT * FROM points WHERE timeMs >= :from AND timeMs < :to ORDER BY timeMs")
+    fun betweenFlow(from: Long, to: Long): Flow<List<PointEntity>>
     @Query("SELECT * FROM points ORDER BY timeMs DESC LIMIT 1")
     fun latest(): Flow<PointEntity?>
     @Query("SELECT COUNT(*) FROM points WHERE timeMs >= :from")
@@ -29,6 +31,8 @@ interface CategoryDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertAll(c: List<CategoryEntity>)
     @Insert suspend fun insert(c: CategoryEntity): Long
     @Query("SELECT COUNT(*) FROM categories") suspend fun count(): Int
+    @Query("SELECT * FROM categories WHERE name = :name AND ((:parentId IS NULL AND parentId IS NULL) OR parentId = :parentId) LIMIT 1")
+    suspend fun find(name: String, parentId: Long?): CategoryEntity?
 }
 
 @Dao
@@ -36,6 +40,7 @@ interface PlaceDao {
     @Query("SELECT * FROM places") fun all(): Flow<List<PlaceEntity>>
     @Query("SELECT * FROM places") suspend fun allNow(): List<PlaceEntity>
     @Query("SELECT * FROM places WHERE id = :id") fun byId(id: Long): Flow<PlaceEntity?>
+    @Query("SELECT * FROM places WHERE name LIKE 'Place near %' OR osmType IS NULL ORDER BY id DESC LIMIT 200") suspend fun needingNames(): List<PlaceEntity>
     @Query("SELECT * FROM places WHERE googlePlaceId = :gid LIMIT 1") suspend fun byGoogleId(gid: String): PlaceEntity?
     @Insert suspend fun insert(p: PlaceEntity): Long
     @Update suspend fun update(p: PlaceEntity)

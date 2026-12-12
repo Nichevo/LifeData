@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import app.lifedata.data.AppDatabase
 import app.lifedata.data.Repository
 import app.lifedata.processing.DayProcessor
+import app.lifedata.processing.PlaceNamer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,13 +17,18 @@ class LifeDataApp : Application() {
     val db by lazy { AppDatabase.create(this) }
     val repo by lazy { Repository(db) }
     val processor by lazy { DayProcessor(db) }
+    val namer by lazy { PlaceNamer(this, repo) }
 
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_TRACKING, getString(R.string.channel_tracking), NotificationManager.IMPORTANCE_MIN)
         )
-        appScope.launch { repo.seedIfEmpty() }
+        appScope.launch {
+            repo.seedIfEmpty()
+            namer.nameAll()
+        }
+        org.maplibre.android.MapLibre.getInstance(this)
     }
 
     companion object {

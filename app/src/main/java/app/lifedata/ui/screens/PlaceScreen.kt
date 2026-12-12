@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,6 +38,8 @@ import app.lifedata.core.Geo
 import app.lifedata.data.VisitEntity
 import app.lifedata.ui.Card
 import app.lifedata.ui.CategoryPickerDialog
+import app.lifedata.ui.DayMap
+import app.lifedata.ui.MapPin
 import app.lifedata.ui.Fmt
 import app.lifedata.ui.Ink
 import app.lifedata.ui.MainViewModel
@@ -69,9 +74,15 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit) {
             TextButton(onClick = onBack, modifier = Modifier.padding(top = 8.dp)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, null); Text(" Back")
             }
+            DayMap(
+                route = emptyList(),
+                pins = listOf(MapPin(place.lat, place.lon, place.categoryId?.let { tree.byId[it]?.colorArgb } ?: 0xFF9AA0A6, highlight = true)),
+                modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)).padding(bottom = 0.dp),
+            )
+            place.osmType?.takeIf { it != "none" }?.let { Text(it.replace('/', ' · ').replace('_', ' '), Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp) }
             OutlinedTextField(
                 name, { name = it }, label = { Text("Name") }, singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 trailingIcon = {
                     if (name != place.name && name.isNotBlank()) TextButton(onClick = { vm.io { vm.repo.updatePlace(place.copy(name = name.trim())) } }) { Text("Save") }
                 },
@@ -110,7 +121,7 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit) {
     }
 
     if (pickingPlaceCat) CategoryPickerDialog(tree, "Category for ${place.name}",
-        onPick = { vm.io { vm.repo.updatePlace(place.copy(categoryId = it.id)) }; pickingPlaceCat = false },
+        onPick = { vm.io { vm.repo.updatePlace(place.copy(categoryId = it.id, categoryUserSet = true)) }; pickingPlaceCat = false },
         onDismiss = { pickingPlaceCat = false })
     pickingVisit?.let { v ->
         CategoryPickerDialog(tree, "Reclassify this visit only",

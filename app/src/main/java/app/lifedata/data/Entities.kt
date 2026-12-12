@@ -35,6 +35,10 @@ data class PlaceEntity(
     val googlePlaceId: String? = null,
     /** Private zone: time is recorded here but the exact location is never exported or synced. */
     val isPrivate: Boolean = false,
+    /** True once you've picked the category yourself; automatic naming then leaves it alone. */
+    val categoryUserSet: Boolean = false,
+    /** OpenStreetMap class/type from the reverse lookup, e.g. "shop/supermarket". */
+    val osmType: String? = null,
 )
 
 @Entity(tableName = "visits", indices = [Index("startMs"), Index("placeId")])

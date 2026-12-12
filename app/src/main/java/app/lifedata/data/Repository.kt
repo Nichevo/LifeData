@@ -47,6 +47,20 @@ class Repository(val db: AppDatabase) {
         db.places().delete(from.id)
     }
 
+    /** Finds or creates a category path such as [Shopping, Supermarkets]; returns the last id. */
+    suspend fun ensurePath(names: List<String>): Long? {
+        var parent: Long? = null
+        for ((i, n) in names.withIndex()) {
+            val found = db.categories().find(n, parent)
+            parent = found?.id ?: run {
+                if (i == 0) return null // never invent new top-level categories
+                val color = db.categories().allNow().first { it.id == parent }.colorArgb
+                db.categories().insert(CategoryEntity(name = n, parentId = parent, colorArgb = color))
+            }
+        }
+        return parent
+    }
+
     suspend fun addGroup(name: String, parentId: Long, colorArgb: Long): Long =
         db.categories().insert(CategoryEntity(name = name, parentId = parentId, colorArgb = colorArgb))
 
