@@ -26,6 +26,7 @@ class LifeDataApp : Application() {
         )
         appScope.launch {
             repo.seedIfEmpty()
+            repo.fixHomeWorkCategories()
             namer.nameAll()
         }
         org.maplibre.android.MapLibre.getInstance(this)

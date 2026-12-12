@@ -84,7 +84,7 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit) {
                 name, { name = it }, label = { Text("Name") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 trailingIcon = {
-                    if (name != place.name && name.isNotBlank()) TextButton(onClick = { vm.io { vm.repo.updatePlace(place.copy(name = name.trim())) } }) { Text("Save") }
+                    if (name != place.name && name.isNotBlank()) TextButton(onClick = { vm.io { vm.repo.renamePlace(place, name.trim()) } }) { Text("Save") }
                 },
             )
             Card(Modifier.padding(top = 12.dp)) {

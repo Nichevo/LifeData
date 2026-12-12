@@ -69,7 +69,8 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
             places.firstOrNull { it.id == v.placeId }?.let { p -> MapPin(p.lat, p.lon, tree.byId[vm.categoryOf(v)]?.colorArgb ?: 0xFF9AA0A6) }
         }
         DayMap(
-            route = points.filter { it.accuracyM <= 100 }.map { it.lat to it.lon },
+            // Only draw where you were moving: GPS wobbles while you sit still and would look like wandering.
+            route = points.filter { pt -> pt.accuracyM <= 100 && trips.any { pt.timeMs in it.startMs..it.endMs } }.map { it.lat to it.lon },
             pins = pins,
             modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp)),
         )
@@ -121,7 +122,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
                 Column {
                     place?.let { p ->
                         DayMap(
-                            route = points.filter { it.timeMs in v.startMs..v.endMs && it.accuracyM <= 100 }.map { it.lat to it.lon },
+                            route = emptyList(),
                             pins = listOf(MapPin(p.lat, p.lon, tree.byId[vm.categoryOf(v)]?.colorArgb ?: 0xFF9AA0A6, highlight = true)),
                             modifier = Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(12.dp)),
                         )

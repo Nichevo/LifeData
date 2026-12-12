@@ -41,6 +41,20 @@ class Repository(val db: AppDatabase) {
 
     suspend fun updatePlace(place: PlaceEntity) = db.places().update(place)
 
+    /** Renaming a place "Home" or "Work" also files it there, unless you've picked a category yourself. */
+    suspend fun renamePlace(place: PlaceEntity, name: String) {
+        val cat = when (name.lowercase()) { "home" -> 1L; "work" -> 2L; else -> null }
+        db.places().update(
+            if (cat != null && !place.categoryUserSet) place.copy(name = name, categoryId = cat) else place.copy(name = name)
+        )
+    }
+
+    /** One-off tidy: places already called Home/Work but still filed under Other. */
+    suspend fun fixHomeWorkCategories() {
+        db.places().allNow().filter { !it.categoryUserSet && (it.categoryId == null || it.categoryId == CategoryTree.OTHER_ID) }
+            .forEach { p -> if (p.name.equals("home", true) || p.name.equals("work", true)) renamePlace(p, p.name) }
+    }
+
     /** Merge [from] into [into]: all its visits move over and [from] is removed. */
     suspend fun mergePlaces(from: PlaceEntity, into: PlaceEntity) {
         db.visits().movePlace(from.id, into.id)
