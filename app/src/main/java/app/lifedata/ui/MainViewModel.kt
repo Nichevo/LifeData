@@ -16,7 +16,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.delay
+import app.lifedata.tracking.TrackingPrefs
+import app.lifedata.tracking.TrackingService
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -29,7 +34,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val zone: ZoneId = ZoneId.systemDefault()
 
     val tree: StateFlow<CategoryTree> = repo.tree.stateIn(viewModelScope, SharingStarted.Eagerly, CategoryTree(CategoryTree.DEFAULTS))
-    val entries: StateFlow<List<TimeEntry>> = repo.timeEntries.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    /** Ticks once a minute so the visit you're in right now keeps counting up on screen. */
+    private val clock = flow { while (true) { emit(System.currentTimeMillis()); delay(60_000) } }
+
+    private fun stillNow() = TrackingPrefs(app).let { it.enabled && it.mode == TrackingService.MODE_STILL }
+
+    val entries: StateFlow<List<TimeEntry>> = combine(repo.timeEntries, clock) { list, now ->
+        val last = list.maxByOrNull { it.endMs }
+        if (last?.placeId == null || !stillNow() || now <= last.endMs || now - last.endMs > 24 * 3_600_000L) list
+        else list.map { if (it === last) it.copy(endMs = now) else it }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val places: StateFlow<List<PlaceEntity>> = repo.places.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val latestPoint = app.db.points().latest().stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val pointsToday = app.db.points().countSince(LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli())
@@ -43,7 +57,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val dayVisits: StateFlow<List<VisitEntity>> = day.flatMapLatest { d ->
-        app.db.visits().between(startOf(d), startOf(d.plusDays(1)))
+        combine(app.db.visits().between(startOf(d), startOf(d.plusDays(1))), app.db.trips().between(startOf(d), startOf(d.plusDays(1))), clock) { vs, ts, now ->
+            val last = vs.maxByOrNull { it.endMs }
+            val tripAfter = ts.any { last != null && it.startMs >= last.endMs }
+            if (last == null || tripAfter || !stillNow() || now <= last.endMs || now - last.endMs > 24 * 3_600_000L) vs
+            else vs.map { if (it === last) it.copy(endMs = minOf(now, startOf(d.plusDays(1)))) else it }
+        }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)

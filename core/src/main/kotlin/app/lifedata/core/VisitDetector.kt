@@ -13,6 +13,8 @@ class VisitDetector(
     private val minStayMs: Long = 5 * 60_000L,
     /** Fixes less accurate than this are ignored. */
     private val maxAccuracyM: Float = 150f,
+    /** A silence this long at the start of a trip means the stay lasted into it. */
+    private val departureGapMs: Long = 10 * 60_000L,
 ) {
     fun detect(input: List<GeoPoint>): List<Segment> {
         val points = input.filter { it.accuracyM <= maxAccuracyM }.sortedBy { it.timeMs }
@@ -37,7 +39,30 @@ class VisitDetector(
         }
         // Trailing movement with no visit after it is still a trip in progress.
         if (tripBuffer.size >= 2) flushTrip(tripBuffer, endPoint = null, into = segments)
-        return mergeAdjacentVisits(segments)
+        return mergeAdjacentVisits(closeDepartureGaps(segments))
+    }
+
+    /**
+     * While you sit still the recorder saves few or no fixes, so the last fix at a place can be
+     * long before you actually left. When a trip starts with a long silent gap, assume you stayed
+     * until shortly before the first fix of the trip (allowing time to cover that distance).
+     */
+    private fun closeDepartureGaps(segments: List<Segment>): List<Segment> {
+        val out = segments.toMutableList()
+        for (k in 0 until out.size - 1) {
+            val v = out[k] as? VisitSegment ?: continue
+            val t = out[k + 1] as? TripSegment ?: continue
+            if (t.points.size < 2) continue
+            val a = t.points[0]; val b = t.points[1]
+            if (b.timeMs - a.timeMs <= departureGapMs) continue
+            val travelMs = (Geo.distanceM(a, b) / 3.0 * 1000).toLong().coerceAtLeast(60_000L)
+            val leftAt = (b.timeMs - travelMs).coerceIn(v.endMs, b.timeMs)
+            out[k] = v.copy(endMs = leftAt)
+            val rest = listOf(a.copy(timeMs = leftAt)) + t.points.drop(1)
+            out[k + 1] = t.copy(startMs = leftAt, distanceM = Geo.pathLengthM(rest),
+                mode = TravelModes.guess(Geo.pathLengthM(rest), t.endMs - leftAt, rest), points = rest)
+        }
+        return out
     }
 
     private fun growCluster(points: List<GeoPoint>, start: Int): List<GeoPoint> {

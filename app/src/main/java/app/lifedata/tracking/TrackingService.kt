@@ -62,6 +62,7 @@ class TrackingService : LifecycleService() {
             locs.forEach { recent.addLast(it) }
             while (recent.size > 60) recent.removeFirst()
             if (prefs.mode == MODE_MOVING && looksStopped()) goStill(locs.last())
+            else if (prefs.mode == MODE_STILL) refreshStay()
         }
     }
 
@@ -99,8 +100,9 @@ class TrackingService : LifecycleService() {
     private fun goStill(at: Location) {
         prefs.mode = MODE_STILL
         fused.removeLocationUpdates(callback)
+        // A cheap Wi-Fi/cell fix every 15 minutes is the heartbeat that says "still here".
         val cheap = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 15 * 60_000L)
-            .setMinUpdateDistanceMeters(50f)
+            .setMinUpdateIntervalMillis(10 * 60_000L)
             .build()
         fused.requestLocationUpdates(cheap, callback, Looper.getMainLooper())
         val fence = Geofence.Builder()
@@ -118,6 +120,16 @@ class TrackingService : LifecycleService() {
             app.processor.processWindow(from, now)
             prefs.lastProcessedMs = now
             app.namer.nameAll()
+        }
+    }
+
+    /** While staying put, re-run detection now and then so the current visit keeps growing. */
+    private fun refreshStay() {
+        val now = System.currentTimeMillis()
+        if (now - prefs.lastProcessedMs < 10 * 60_000L) return
+        app.appScope.launch {
+            app.processor.processWindow(prefs.lastProcessedMs.takeIf { it > 0 } ?: (now - 24 * 3_600_000L), now)
+            prefs.lastProcessedMs = now
         }
     }
 

@@ -28,7 +28,11 @@ class DayProcessor(private val db: AppDatabase, private val zone: ZoneId = ZoneI
     suspend fun processWindow(fromMs: Long, toMs: Long) {
         // Start a little earlier so a visit that began before the window is seen whole.
         val pad = 6 * 3_600_000L
-        val raw = db.points().between(fromMs - pad, toMs)
+        // Also reach back to the start of any automatic visit still open at that point, so a
+        // long stay is re-detected whole instead of being cut in two.
+        val reachBack = db.visits().betweenNow(fromMs - pad, fromMs - pad + 1)
+            .filter { !it.locked && it.source == "auto" }.minOfOrNull { it.startMs } ?: (fromMs - pad)
+        val raw = db.points().between(minOf(reachBack, fromMs - pad), toMs)
         if (raw.isEmpty()) return
         val points = raw.map { GeoPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps) }
         val segments = detector.detect(points)

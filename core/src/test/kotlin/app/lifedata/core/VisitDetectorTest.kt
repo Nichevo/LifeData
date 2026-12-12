@@ -37,6 +37,16 @@ class VisitDetectorTest {
     }
 
     @Test
+    fun `silent hours before leaving count as the stay, not the trip`() {
+        // Fixes at home for 10 minutes, then nothing for hours until the drive away starts.
+        val drive = (0..8).map { GeoPoint(min(300 + it), 0.002 * (it + 1), 0.0, 8f, speedMps = 15f) }
+        val segs = VisitDetector().detect(stay(home, 0, 10) + drive + stay(gym, 310, 360))
+        assertEquals(listOf("V", "T", "V"), segs.map { if (it is VisitSegment) "V" else "T" })
+        assertTrue(segs[0].endMs >= min(298), "home visit ended at ${(segs[0].endMs - t0) / 60_000} min")
+        assertTrue(segs[1].durationMs < 15 * 60_000L, "trip lasted ${segs[1].durationMs / 60_000} min")
+    }
+
+    @Test
     fun `short stop is not a visit`() {
         val pts = stay(home, 0, 20) + stay(gym, 40, 42, 1) + stay(home.first + 0.05 to 0.0, 60, 90)
         val visits = VisitDetector().detect(pts).filterIsInstance<VisitSegment>()
