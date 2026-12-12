@@ -24,16 +24,23 @@ jobs:
       - name: Decode signing key
         env:
           KEYSTORE_B64: ${{ secrets.LIFEDATA_KEYSTORE_BASE64 }}
+          STORE_PW: ${{ secrets.LIFEDATA_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.LIFEDATA_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.LIFEDATA_KEY_PASSWORD }}
         if: env.KEYSTORE_B64 != ''
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/lifedata.jks"
-          echo "LIFEDATA_KEYSTORE_PATH=$RUNNER_TEMP/lifedata.jks" >> "$GITHUB_ENV"
+          # Secrets pasted from a phone can pick up stray spaces or invisible characters.
+          clean() { printf '%s' "$1" | LC_ALL=C tr -cd 'A-Za-z0-9_+/=-'; }
+          clean "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/lifedata.jks"
+          for v in "$(clean "$STORE_PW")" "$(clean "$KEY_PW")"; do echo "::add-mask::$v"; done
+          {
+            echo "LIFEDATA_KEYSTORE_PATH=$RUNNER_TEMP/lifedata.jks"
+            echo "LIFEDATA_KEYSTORE_PASSWORD=$(clean "$STORE_PW")"
+            echo "LIFEDATA_KEY_ALIAS=$(clean "$KEY_ALIAS")"
+            echo "LIFEDATA_KEY_PASSWORD=$(clean "$KEY_PW")"
+          } >> "$GITHUB_ENV"
 
       - name: Build APK
-        env:
-          LIFEDATA_KEYSTORE_PASSWORD: ${{ secrets.LIFEDATA_KEYSTORE_PASSWORD }}
-          LIFEDATA_KEY_ALIAS: ${{ secrets.LIFEDATA_KEY_ALIAS }}
-          LIFEDATA_KEY_PASSWORD: ${{ secrets.LIFEDATA_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease --no-daemon
 
       - name: Show signing certificate
