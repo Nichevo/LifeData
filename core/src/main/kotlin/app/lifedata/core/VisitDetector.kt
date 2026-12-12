@@ -27,10 +27,13 @@ class VisitDetector(
             val cluster = growCluster(points, i)
             val stayMs = cluster.last().timeMs - cluster.first().timeMs
             if (stayMs >= minStayMs) {
-                flushTrip(tripBuffer, endPoint = cluster.first(), into = segments)
-                segments += toVisit(cluster)
+                val (head, core, tail) = splitEdges(cluster)
+                tripBuffer += head // walking up to the door is part of the trip
+                flushTrip(tripBuffer, endPoint = core.first(), into = segments)
+                segments += toVisit(core)
                 tripBuffer.clear()
-                tripBuffer += cluster.last() // trip starts where the visit ended
+                tripBuffer += core.last() // trip starts where the visit ended
+                tripBuffer += tail        // ...including the first steps away
                 i += cluster.size
             } else {
                 tripBuffer += points[i]
@@ -80,6 +83,36 @@ class VisitDetector(
             end++
         }
         return points.subList(start, end)
+    }
+
+    /**
+     * The stay radius is generous so GPS wobble doesn't break a visit, but that also swallows the
+     * first and last ~100 m of a walk. Peel off the edges of a cluster that show steady movement
+     * away from (or towards) the centre, so they count as travel. Random wobble isn't steady, so
+     * it stays part of the visit.
+     */
+    private fun splitEdges(cluster: List<GeoPoint>): Triple<List<GeoPoint>, List<GeoPoint>, List<GeoPoint>> {
+        if (cluster.size < 4) return Triple(emptyList(), cluster, emptyList())
+        // Median, not mean, so the walk-away points themselves don't pull the centre out.
+        val cLat = cluster.map { it.lat }.sorted()[cluster.size / 2]
+        val cLon = cluster.map { it.lon }.sorted()[cluster.size / 2]
+        fun d(p: GeoPoint) = Geo.distanceM(cLat, cLon, p.lat, p.lon)
+        fun near(p: GeoPoint) = d(p) <= maxOf(35.0, p.accuracyM.toDouble())
+        fun steadyAway(run: List<GeoPoint>): Boolean { // run is in order of moving outwards
+            if (run.size < 2) return false
+            val ds = run.map(::d)
+            val rising = ds.zipWithNext().count { (a, b) -> b >= a - 5 }
+            return ds.last() >= 50 && ds.last() > ds.first() + 15 && rising >= (ds.size - 1) * 0.7
+        }
+        var tailStart = cluster.size
+        while (tailStart > 0 && !near(cluster[tailStart - 1])) tailStart--
+        val tail = cluster.subList(tailStart, cluster.size).takeIf { steadyAway(it) } ?: emptyList()
+        var headEnd = 0
+        while (headEnd < cluster.size - tail.size && !near(cluster[headEnd])) headEnd++
+        val head = cluster.subList(0, headEnd).takeIf { steadyAway(it.reversed()) } ?: emptyList()
+        val core = cluster.subList(head.size, cluster.size - tail.size)
+        if (core.isEmpty() || core.last().timeMs - core.first().timeMs < minStayMs) return Triple(emptyList(), cluster, emptyList())
+        return Triple(head, core, tail)
     }
 
     private fun toVisit(cluster: List<GeoPoint>): VisitSegment {

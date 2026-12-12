@@ -47,6 +47,27 @@ class VisitDetectorTest {
     }
 
     @Test
+    fun `first and last steps of a walk from home count as the walk`() {
+        // Walk straight out 600 m and back, a fix every 30 s at ~1.4 m/s (about 42 m per fix).
+        val step = 42.0 / 111_320
+        val out = (1..14).map { GeoPoint(min(30) + it * 30_000L, home.first + step * it, 0.0, 8f, 1.4f) }
+        val back = (13 downTo 1).mapIndexed { k, n -> GeoPoint(min(37) + (k + 1) * 30_000L, home.first + step * n, 0.0, 8f, 1.4f) }
+        val segs = VisitDetector().detect(stay(home, 0, 30) + out + back + stay(home, 45, 90))
+        assertEquals(listOf("V", "T", "V"), segs.map { if (it is VisitSegment) "V" else "T" })
+        val walk = segs[1] as TripSegment
+        assertTrue(walk.startMs <= min(30) + 30_000L, "walk started at ${(walk.startMs - t0) / 1000}s " + segs.joinToString { "${it::class.simpleName} ${(it.startMs - t0) / 1000}-${(it.endMs - t0) / 1000}" })
+        assertTrue(walk.endMs >= min(44), "walk ended at ${(walk.endMs - t0) / 1000}s")
+        assertTrue(walk.distanceM > 1_000, "walk was ${walk.distanceM} m")
+    }
+
+    @Test
+    fun `wobble at the end of a stay stays in the visit`() {
+        val wobble = listOf(60.0, 20.0, 70.0, 30.0).mapIndexed { k, m -> GeoPoint(min(31 + k), home.first + m / 111_320, 0.0, 30f) }
+        val segs = VisitDetector().detect(stay(home, 0, 30) + wobble)
+        assertEquals(1, segs.size)
+    }
+
+    @Test
     fun `short stop is not a visit`() {
         val pts = stay(home, 0, 20) + stay(gym, 40, 42, 1) + stay(home.first + 0.05 to 0.0, 60, 90)
         val visits = VisitDetector().detect(pts).filterIsInstance<VisitSegment>()

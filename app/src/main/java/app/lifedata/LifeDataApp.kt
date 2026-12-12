@@ -27,6 +27,9 @@ class LifeDataApp : Application() {
         appScope.launch {
             repo.seedIfEmpty()
             repo.fixHomeWorkCategories()
+            // Re-detect the last day on each start so improvements to detection apply to recent data.
+            val now = System.currentTimeMillis()
+            processor.processWindow(now - 24 * 3_600_000L, now)
             namer.nameAll()
         }
         org.maplibre.android.MapLibre.getInstance(this)
