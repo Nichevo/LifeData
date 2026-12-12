@@ -146,6 +146,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
                     Text("Category: ${tree.path(vm.categoryOf(v)).joinToString(" › ") { it.name }}")
                     if (v.locked) Text("Edited by you, so automatic processing leaves it alone.", color = Quiet, fontSize = 12.sp)
                     v.note?.let { Text("“$it”", Modifier.padding(top = 6.dp), color = Ink, fontSize = 14.sp) }
+                    app.lifedata.connect.VisitHappenings(v.startMs, v.endMs)
                     app.lifedata.ui.VisitPhotos(v.startMs, v.endMs)
                     Spacer(Modifier.height(6.dp))
                     Row {

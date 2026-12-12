@@ -123,6 +123,7 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
         }
         message?.let { Text(it, Modifier.padding(vertical = 8.dp), color = Quiet) }
         SyncSection(vm, refreshKey)
+        app.lifedata.connect.ConnectionsSection()
         DataControls(vm)
         androidx.compose.foundation.layout.Spacer(Modifier.padding(bottom = 24.dp))
     }

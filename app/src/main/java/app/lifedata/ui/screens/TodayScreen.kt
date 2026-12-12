@@ -77,6 +77,7 @@ fun TodayScreen(vm: MainViewModel, onCategory: (Long) -> Unit, onPlace: (Long) -
                     "${t.ms * 100 / dayTotal}%", onClick = { onCategory(t.category.id) })
             }
         }
+        app.lifedata.connect.DayHappenings(vm.startOf(day), minOf(vm.startOf(day.plusDays(1)), now))
         Row(Modifier.padding(vertical = 16.dp), horizontalArrangement = Arrangement.Center) {}
     }
 }
