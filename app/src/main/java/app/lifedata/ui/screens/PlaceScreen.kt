@@ -50,7 +50,7 @@ import java.time.Instant
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit) {
+fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea: (Long) -> Unit = {}) {
     val places by vm.places.collectAsState()
     val tree by vm.tree.collectAsState()
     val place = places.firstOrNull { it.id == placeId }
@@ -78,7 +78,11 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit) {
                 route = emptyList(),
                 pins = listOf(MapPin(place.lat, place.lon, place.categoryId?.let { tree.byId[it]?.colorArgb } ?: 0xFF9AA0A6, highlight = true)),
                 modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)).padding(bottom = 0.dp),
+                area = app.lifedata.core.Area.decode(place.area),
             )
+            OutlinedButton(onClick = { onDrawArea(place.id) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Text(if (place.area == null) "Draw a border around this place" else "Edit the border")
+            }
             place.osmType?.takeIf { it != "none" }?.let { Text(it.replace("/", " · ").replace('_', ' '), Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp) }
             OutlinedTextField(
                 name, { name = it }, label = { Text("Name") }, singleLine = true,

@@ -148,7 +148,10 @@ class MainActivity : FragmentActivity() {
                             )
                         }
                         composable("place/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
-                            PlaceScreen(vm, e.arguments!!.getLong("id"), onBack = { nav.popBackStack() })
+                            PlaceScreen(vm, e.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onDrawArea = { nav.navigate("area/$it") })
+                        }
+                        composable("area/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                            app.lifedata.ui.screens.AreaScreen(vm, e.arguments!!.getLong("id"), onBack = { nav.popBackStack() })
                         }
                     }
                 }

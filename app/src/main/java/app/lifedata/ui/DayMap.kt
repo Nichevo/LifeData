@@ -17,6 +17,7 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
@@ -32,7 +33,19 @@ private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
  * and visits as coloured dots, and zooms to fit them.
  */
 @Composable
-fun DayMap(route: List<Pair<Double, Double>>, pins: List<MapPin>, modifier: Modifier = Modifier, interactive: Boolean = true) {
+fun DayMap(
+    route: List<Pair<Double, Double>>,
+    pins: List<MapPin>,
+    modifier: Modifier = Modifier,
+    interactive: Boolean = true,
+    area: List<Pair<Double, Double>>? = null,
+    /** When set, taps on the map are passed back (used to draw a place's border). */
+    onTap: ((Double, Double) -> Unit)? = null,
+) {
+    val tapHolder = remember { arrayOfNulls<((Double, Double) -> Unit)>(1) }
+    tapHolder[0] = onTap
+    val fitted = remember { booleanArrayOf(false) }
+    val listening = remember { booleanArrayOf(false) }
     val context = LocalContext.current
     val mapView = remember { MapView(context).apply { onCreate(Bundle()) } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -59,14 +72,28 @@ fun DayMap(route: List<Pair<Double, Double>>, pins: List<MapPin>, modifier: Modi
             map.uiSettings.isScrollGesturesEnabled = interactive
             map.uiSettings.isZoomGesturesEnabled = interactive
             map.uiSettings.isAttributionEnabled = true
+            if (onTap != null && !listening[0]) { listening[0] = true; map.addOnMapClickListener { ll -> tapHolder[0]?.invoke(ll.latitude, ll.longitude); tapHolder[0] != null } }
+            // While drawing, keep the view where you put it instead of re-zooming on every tap.
+            val fit = onTap == null || !fitted[0]
             val style = map.style
-            if (style != null && style.isFullyLoaded) draw(map, style, route, pins)
-            else map.setStyle(Style.Builder().fromUri(STYLE_URL)) { s -> draw(map, s, route, pins) }
+            if (style != null && style.isFullyLoaded) { draw(map, style, route, pins, area, fit); fitted[0] = true }
+            else map.setStyle(Style.Builder().fromUri(STYLE_URL)) { s -> draw(map, s, route, pins, area, fit); fitted[0] = true }
         }
     })
 }
 
-private fun draw(map: MapLibreMap, style: Style, route: List<Pair<Double, Double>>, pins: List<MapPin>) {
+private fun draw(map: MapLibreMap, style: Style, route: List<Pair<Double, Double>>, pins: List<MapPin>, area: List<Pair<Double, Double>>?, fit: Boolean) {
+    val ring = area.orEmpty().let { if (it.size >= 3) it + it.first() else it }
+    val areaJson = when {
+        ring.size >= 4 -> """{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[${ring.joinToString(",") { "[${it.second},${it.first}]" }}]]},"properties":{}}]}"""
+        ring.size >= 2 -> """{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"LineString","coordinates":[${ring.joinToString(",") { "[${it.second},${it.first}]" }}]},"properties":{}}]}"""
+        else -> """{"type":"FeatureCollection","features":[]}"""
+    }
+    (style.getSourceAs<GeoJsonSource>("area"))?.setGeoJson(areaJson) ?: run {
+        style.addSource(GeoJsonSource("area", areaJson))
+        style.addLayer(FillLayer("area-fill", "area").withProperties(PropertyFactory.fillColor("#E07A2E"), PropertyFactory.fillOpacity(0.18f)))
+        style.addLayer(LineLayer("area-line", "area").withProperties(PropertyFactory.lineColor("#E07A2E"), PropertyFactory.lineWidth(3f)))
+    }
     val line = if (route.size >= 2) {
         """{"type":"Feature","geometry":{"type":"LineString","coordinates":[${route.joinToString(",") { "[${it.second},${it.first}]" }}]},"properties":{}}"""
     } else null
@@ -93,7 +120,8 @@ private fun draw(map: MapLibreMap, style: Style, route: List<Pair<Double, Double
         ))
     }
 
-    val all = route.map { LatLng(it.first, it.second) } + pins.map { LatLng(it.lat, it.lon) }
+    if (!fit) return
+    val all = route.map { LatLng(it.first, it.second) } + pins.map { LatLng(it.lat, it.lon) } + area.orEmpty().map { LatLng(it.first, it.second) }
     when {
         all.isEmpty() -> {}
         all.size == 1 || all.all { it.distanceTo(all.first()) < 50 } ->

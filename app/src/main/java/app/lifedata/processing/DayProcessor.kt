@@ -1,5 +1,6 @@
 package app.lifedata.processing
 
+import app.lifedata.core.Area
 import app.lifedata.core.AutoCategorise
 import app.lifedata.core.GeoPoint
 import app.lifedata.core.GoogleTimelineImport
@@ -63,12 +64,34 @@ class DayProcessor(private val db: AppDatabase, private val zone: ZoneId = ZoneI
                 }
             }
         }
-        db.visits().insertAll(visits)
-        db.trips().insertAll(trips)
+        val (mergedVisits, keptTrips) = joinWithinAreas(visits, trips, places)
+        db.visits().insertAll(mergedVisits)
+        db.trips().insertAll(keptTrips)
+    }
+
+    /**
+     * Inside a drawn border (a campus, say), walking between buildings is still being there:
+     * back-to-back visits to the same bordered place less than 45 min apart become one visit,
+     * and the short trips between them are dropped.
+     */
+    private fun joinWithinAreas(visits: List<VisitEntity>, trips: List<TripEntity>, places: List<PlaceEntity>): Pair<List<VisitEntity>, List<TripEntity>> {
+        val bordered = places.filter { it.area != null }.map { it.id }.toSet()
+        if (bordered.isEmpty()) return visits to trips
+        val out = mutableListOf<VisitEntity>()
+        val dropped = mutableListOf<Pair<Long, Long>>()
+        for (v in visits.sortedBy { it.startMs }) {
+            val last = out.lastOrNull()
+            if (last != null && last.placeId == v.placeId && v.placeId in bordered && v.startMs - last.endMs < 45 * 60_000L) {
+                dropped += last.endMs to v.startMs
+                out[out.size - 1] = last.copy(endMs = maxOf(last.endMs, v.endMs))
+            } else out += v
+        }
+        val kept = trips.filter { t -> dropped.none { (a, b) -> t.startMs >= a - 60_000 && t.endMs <= b + 60_000 } }
+        return out to kept
     }
 
     private suspend fun matchOrCreate(v: VisitSegment, places: MutableList<PlaceEntity>): PlaceEntity {
-        val known = places.map { KnownPlace(it.id, it.name, it.lat, it.lon, it.radiusM, it.categoryId) }
+        val known = places.map { KnownPlace(it.id, it.name, it.lat, it.lon, it.radiusM, it.categoryId, Area.decode(it.area)) }
         PlaceMatcher.match(v.lat, v.lon, known)?.let { m -> return places.first { it.id == m.id } }
         val hour = Instant.ofEpochMilli(v.startMs).atZone(zone).hour
         val overnight = v.durationMs > 5 * 3_600_000L && hour >= 18
@@ -91,7 +114,7 @@ class DayProcessor(private val db: AppDatabase, private val zone: ZoneId = ZoneI
         val places = db.places().allNow().toMutableList()
         val visits = r.visits.map { iv ->
             val existing = iv.googlePlaceId?.let { db.places().byGoogleId(it) }
-                ?: places.firstOrNull { p -> PlaceMatcher.match(iv.lat, iv.lon, listOf(KnownPlace(p.id, p.name, p.lat, p.lon, p.radiusM, p.categoryId))) != null }
+                ?: places.firstOrNull { p -> PlaceMatcher.match(iv.lat, iv.lon, listOf(KnownPlace(p.id, p.name, p.lat, p.lon, p.radiusM, p.categoryId, Area.decode(p.area)))) != null }
             val place = existing ?: run {
                 val p = PlaceEntity(
                     name = iv.name ?: "Place near %.4f, %.4f".format(iv.lat, iv.lon),

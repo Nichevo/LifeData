@@ -46,6 +46,8 @@ data class PlaceEntity(
     /** Town or city and country from the map lookup, for travel stats. */
     val city: String? = null,
     val country: String? = null,
+    /** A border you drew around the place ("lat,lon;lat,lon;…"). Anywhere inside counts as here. */
+    val area: String? = null,
 )
 
 @Entity(tableName = "visits", indices = [Index("startMs"), Index("placeId")])

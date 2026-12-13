@@ -70,6 +70,37 @@ class Repository(val db: AppDatabase) {
             .forEach { p -> if (p.name.equals("home", true) || p.name.equals("work", true)) renamePlace(p, p.name) }
     }
 
+    /**
+     * Saves (or clears, when [corners] is empty) the border around a place. Other places
+     * inside the new border are folded into it, so every building on a campus becomes one place.
+     * Returns how many places were folded in.
+     */
+    suspend fun setPlaceArea(place: PlaceEntity, corners: List<Pair<Double, Double>>): Int {
+        if (corners.size < 3) { db.places().update(place.copy(area = null)); return 0 }
+        val keepPin = app.lifedata.core.Area.contains(corners, place.lat, place.lon)
+        val (lat, lon) = if (keepPin) place.lat to place.lon else app.lifedata.core.Area.centre(corners)
+        db.places().update(place.copy(area = app.lifedata.core.Area.encode(corners), lat = lat, lon = lon))
+        val others = db.places().allNow().filter { it.id != place.id && it.area == null && app.lifedata.core.Area.contains(corners, it.lat, it.lon) }
+        others.forEach { mergePlaces(it, place) }
+        joinVisits(place.id)
+        return others.size
+    }
+
+    /** Back-to-back visits to one place under 45 min apart become one; the walks between are dropped. */
+    private suspend fun joinVisits(placeId: Long) {
+        val visits = db.visits().allNow().filter { it.placeId == placeId }.sortedBy { it.startMs }
+        var cur: VisitEntity? = null
+        for (v in visits) {
+            val c = cur
+            if (c != null && v.startMs - c.endMs in 0 until 45 * 60_000L && c.categoryOverrideId == v.categoryOverrideId) {
+                db.trips().deleteStartingBetween(c.endMs - 60_000, v.startMs)
+                val joined = c.copy(endMs = maxOf(c.endMs, v.endMs), note = listOfNotNull(c.note, v.note).joinToString("\n").ifBlank { null })
+                db.visits().update(joined); db.visits().delete(v.id)
+                cur = joined
+            } else cur = v
+        }
+    }
+
     /** Merge [from] into [into]: all its visits move over and [from] is removed. */
     suspend fun mergePlaces(from: PlaceEntity, into: PlaceEntity) {
         db.visits().movePlace(from.id, into.id)
