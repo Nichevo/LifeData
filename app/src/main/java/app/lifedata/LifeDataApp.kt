@@ -28,6 +28,7 @@ class LifeDataApp : Application() {
             NotificationChannel(CHANNEL_SUMMARY, "Weekly summary", NotificationManager.IMPORTANCE_DEFAULT)
         )
         app.lifedata.summary.SummaryWorker.schedule(this)
+        if (app.lifedata.sync.DropboxSync(this).isConnected) app.lifedata.sync.MileageLogWorker.schedule(this)
         appScope.launch {
             repo.seedIfEmpty()
             repo.fixHomeWorkCategories()

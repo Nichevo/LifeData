@@ -108,10 +108,10 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
             val route = s?.route.orEmpty()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(10.dp).height(10.dp).background(Fmt.color(modeColor(mode)), RoundedCornerShape(3.dp)))
-                Text("  ${modeName(mode)}${if (trip?.source == "manual") " (set by you)" else ""}", color = Ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text("  ${modeName(mode)}${when (trip?.source) { "manual" -> " (set by you)"; "mileagelog" -> " (from your mileage app)"; else -> "" }}", color = Ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 androidx.compose.material3.OutlinedButton(onClick = { choosing = true }, enabled = trip != null) { Text("Wrong? Change") }
             }
-            nextTrip?.let { nt ->
+            nextTrip?.takeIf { it.source != "mileagelog" && trip?.source != "mileagelog" }?.let { nt ->
                 val gap = nt.startMs - endMs
                 androidx.compose.material3.OutlinedButton(
                     onClick = { trip?.let { t -> vm.io { vm.repo.joinTrips(t, nt) }; joinMsg = "Joined. The stop is now a pause in this trip." } },
@@ -155,6 +155,29 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
                 if (s.distanceM < 50) Text("Not enough GPS points were saved for this trip to say much.", color = Quiet, fontSize = 12.sp)
             }
             Spacer(Modifier.height(12.dp))
+        }
+        trip?.extJson?.let { ext -> runCatching { app.lifedata.core.MileageLog.parseTrip(ext) }.getOrNull() }?.let { m ->
+            item {
+                Panel {
+                    SectionLabel("From your mileage app")
+                    val rows = buildList {
+                        m.title?.let { add("Trip" to it) }
+                        m.vehicle?.let { add("Vehicle" to it) }
+                        if (m.stops.isNotEmpty()) add("Stops" to m.stops.joinToString(", ") { st -> (st.name ?: "stop") + " " + Fmt.duration(st.departMs - st.arriveMs) })
+                        m.trafficLights?.let { add("Traffic lights" to "$it passed, stopped at ${m.stoppedAtLights ?: 0}" + (m.waitAtLightsS?.let { w -> ", waited ${Fmt.duration(w * 1000)}" } ?: "")) }
+                        m.weather?.let { add("Weather" to it + (m.tempC?.let { t -> ", %.0f°C".format(t) } ?: "")) }
+                        if (m.expenses.isNotEmpty()) add("Costs" to m.expenses.joinToString(", ") { (d, a) -> d + " $" + "%.2f".format(a) })
+                        m.notes?.let { add("Notes" to it) }
+                    }
+                    rows.forEach { (k, v) ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Text(k, Modifier.width(110.dp), color = Quiet, fontSize = 13.sp)
+                            Text(v, Modifier.weight(1f), color = Ink, fontSize = 14.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
         }
         if (s.elevation.size >= 2) item {
             Panel {

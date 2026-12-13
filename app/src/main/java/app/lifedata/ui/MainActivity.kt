@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import app.lifedata.sync.DropboxSync
 import app.lifedata.sync.SyncPrefs
+import kotlinx.coroutines.launch
 import app.lifedata.sync.SyncWorker
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -57,6 +58,12 @@ class MainActivity : FragmentActivity() {
         // Re-lock after 2 minutes in the background.
         if (unlocked && lastPausedMs > 0 && System.currentTimeMillis() - lastPausedMs > 120_000) unlocked = false
         if (!unlocked) askUnlock()
+        // Pick up new car trips from the mileage app whenever LifeData is opened.
+        val prefs = SyncPrefs(this)
+        if (System.currentTimeMillis() - prefs.mileageLastMs > 120_000 && app.lifedata.sync.DropboxSync(this).isConnected) {
+            prefs.mileageLastMs = System.currentTimeMillis()
+            (application as app.lifedata.LifeDataApp).appScope.launch { runCatching { app.lifedata.sync.MileageLogImport(this@MainActivity.applicationContext).run() } }
+        }
     }
 
     override fun onPause() {

@@ -103,7 +103,7 @@ class Repository(val db: AppDatabase) {
 
     /** You said how you really travelled; marked manual so re-processing keeps it. */
     suspend fun setTripMode(trip: app.lifedata.data.TripEntity, mode: app.lifedata.core.TravelMode) =
-        db.trips().update(trip.copy(mode = mode.name, source = "manual"))
+        db.trips().update(trip.copy(mode = mode.name, source = if (trip.source == "mileagelog") trip.source else "manual"))
 
     /**
      * Makes [first] and [second] one trip: the stop between them becomes a pause. Visits in

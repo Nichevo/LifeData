@@ -76,6 +76,30 @@ fun SyncSection(vm: MainViewModel, refreshKey: Int) {
         }
     }
 
+    if (connected) {
+        var carStatus by remember(refreshKey) { mutableStateOf(prefs.mileageResult) }
+        var folder by remember { mutableStateOf(prefs.mileageFolder.orEmpty()) }
+        SectionLabel("Car trips from your mileage app")
+        Card {
+            Text("Checked automatically when you open LifeData and about every hour. LifeData only reads that folder, never changes it.",
+                Modifier.padding(14.dp), color = Ink, fontSize = 14.sp)
+            carStatus?.let { Text(it + (prefs.mileageLastMs.takeIf { t -> t > 0 }?.let { t -> " (" + Fmt.clock(t, vm.zone) + ")" } ?: ""),
+                Modifier.padding(horizontal = 14.dp), color = Quiet, fontSize = 12.5.sp) }
+            androidx.compose.material3.OutlinedTextField(
+                folder, { folder = it }, singleLine = true,
+                label = { Text("Folder (blank = /MileageLog or /LifeData/MileageLog)") },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+            OutlinedButton(onClick = {
+                prefs.mileageFolder = folder.trim().ifBlank { null }
+                vm.io {
+                    carStatus = "Checking…"
+                    carStatus = runCatching { app.lifedata.sync.MileageLogImport(context).run() }.getOrElse { "Couldn't check: ${it.message}" }
+                }
+            }, modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) { Text("Check now") }
+        }
+    }
+
     SectionLabel("Backup")
     Card {
         Text(

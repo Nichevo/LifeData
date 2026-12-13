@@ -39,15 +39,17 @@ class DropboxSync(private val context: Context) {
         val cred = Auth.getDbxCredential() ?: return false
         prefs.dropboxCredential = DbxCredential.Writer.writeToString(cred)
         SyncWorker.schedule(context)
+        MileageLogWorker.schedule(context)
         return true
     }
 
     fun disconnect() {
         prefs.dropboxCredential = null
         SyncWorker.cancel(context)
+        MileageLogWorker.cancel(context)
     }
 
-    private fun client(): DbxClientV2 {
+    internal fun client(): DbxClientV2 {
         val cred = DbxCredential.Reader.readFully(prefs.dropboxCredential ?: error("Dropbox isn't connected"))
         return DbxClientV2(config, cred)
     }
@@ -73,6 +75,7 @@ class DropboxSync(private val context: Context) {
         val backedUp = prefs.backupPassphrase?.let { pass ->
             upload(c, BACKUP_PATH, BackupCrypto.encrypt(databaseBytes(app.db), pass.toCharArray())); true
         } ?: false
+        runCatching { MileageLogImport(context).run() }
         val msg = "Synced ${rows.size} visits and trips, $gpxDays GPX days" + if (backedUp) ", encrypted backup" else ""
         prefs.lastSyncMs = System.currentTimeMillis()
         prefs.lastSyncResult = msg

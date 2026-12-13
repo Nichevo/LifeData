@@ -72,7 +72,13 @@ data class TripEntity(
     val endMs: Long,
     val distanceM: Double,
     val mode: String,
-    val source: String = "auto",
+    val source: String = "auto", // auto | manual | mileagelog
+    /** For trips imported from another app: its id, the revision we read, and a short label. */
+    val externalId: String? = null,
+    val revision: String? = null,
+    val title: String? = null,
+    /** The imported trip's details (without its GPS track), shown on the trip screen. */
+    val extJson: String? = null,
 )
 
 /** Android activity-recognition transitions, used to label trips (walk, car, bike). */

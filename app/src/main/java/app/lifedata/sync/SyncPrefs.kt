@@ -22,6 +22,19 @@ class SyncPrefs(context: Context) {
         get() = p.getString("lastResult", null)
         set(v) = p.edit().putString("lastResult", v).apply()
 
+    /** Dropbox folder the mileage app writes to, as LifeData sees it; null = look in the usual places. */
+    var mileageFolder: String?
+        get() = p.getString("mileageFolder", null)
+        set(v) = p.edit().putString("mileageFolder", v).apply()
+
+    var mileageResult: String?
+        get() = p.getString("mileageResult", null)
+        set(v) = p.edit().putString("mileageResult", v).apply()
+
+    var mileageLastMs: Long
+        get() = p.getLong("mileageLast", 0)
+        set(v) = p.edit().putLong("mileageLast", v).apply()
+
     var appLock: Boolean
         get() = p.getBoolean("appLock", false)
         set(v) = p.edit().putBoolean("appLock", v).apply()

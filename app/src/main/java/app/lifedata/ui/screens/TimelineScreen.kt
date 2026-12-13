@@ -121,7 +121,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Box(Modifier.width(6.dp).height(20.dp).background(Fmt.color(modeColor(modeOf(item.mode))), RoundedCornerShape(3.dp)))
-                        Text("${modeName(modeOf(item.mode))}, ${Fmt.distance(item.distanceM)}${if (item.source == "manual") " ✓" else ""}", Modifier.weight(1f), color = Color(0xFF4A4F55), fontSize = 13.sp)
+                        Text("${modeName(modeOf(item.mode))}, ${Fmt.distance(item.distanceM)}${item.title?.let { " · $it" } ?: ""}${if (item.source == "manual") " ✓" else ""}", Modifier.weight(1f), color = Color(0xFF4A4F55), fontSize = 13.sp)
                         Text(Fmt.duration(item.endMs - item.startMs) + "  ›", color = Color(0xFF4A4F55), fontSize = 13.sp)
                     }
                 }
@@ -163,7 +163,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                     TextButton(onClick = { noting = v; selected = null }) { Text(if (v.note == null) "Add a note" else "Edit note") }
                     val before = trips.lastOrNull { it.endMs in (v.startMs - 5 * 60_000)..(v.startMs + 5 * 60_000) }
                     val after = trips.firstOrNull { it.startMs in (v.endMs - 5 * 60_000)..(v.endMs + 5 * 60_000) }
-                    if (before != null && after != null && before.id != after.id) {
+                    if (before != null && after != null && before.id != after.id && before.source != "mileagelog" && after.source != "mileagelog") {
                         TextButton(onClick = { vm.io { vm.repo.joinTrips(before, after) }; selected = null }) {
                             Text("Just a pause? Join the ${modeName(modeOf(before.mode)).lowercase()} either side")
                         }
