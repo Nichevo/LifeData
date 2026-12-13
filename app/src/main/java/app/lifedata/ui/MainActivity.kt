@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -98,6 +99,7 @@ class MainActivity : FragmentActivity() {
                     Triple("today", "Today", Icons.Filled.Home),
                     Triple("timeline", "Timeline", Icons.Filled.List),
                     Triple("trends", "Trends", Icons.Filled.DateRange),
+                    Triple("insights", "Insights", Icons.Filled.Star),
                     Triple("data", "Your data", Icons.Filled.Settings),
                 )
                 Scaffold(
@@ -121,6 +123,7 @@ class MainActivity : FragmentActivity() {
                         composable("timeline") { TimelineScreen(vm, onPlace = { nav.navigate("place/$it") }) }
                         composable("trends") { TrendsScreen(vm, onDrill = { p, d, id -> nav.navigate("drill/$p/$d/$id") }, onPlaces = { nav.navigate("places") }) }
                         composable("places") { app.lifedata.ui.screens.PlacesScreen(vm, onPlace = { nav.navigate("place/$it") }, onBack = { nav.popBackStack() }) }
+                        composable("insights") { app.lifedata.ui.screens.InsightsScreen(vm) }
                         composable("data") { DataScreen(vm, onSetup = { nav.navigate("setup") }) }
                         composable(
                             "drill/{period}/{day}/{cat}",
