@@ -18,12 +18,16 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillLayer
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.expressions.Expression
 
 /** A pin on the map: a visit or place, drawn as a coloured dot. */
+/** A photo shown on the map where it was taken. */
+data class MapPhoto(val lat: Double, val lon: Double, val badge: android.graphics.Bitmap)
+
 data class MapPin(val lat: Double, val lon: Double, val colorArgb: Long, val highlight: Boolean = false)
 
 private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
@@ -43,9 +47,13 @@ fun DayMap(
     routes: List<Pair<List<Pair<Double, Double>>, Long>> = emptyList(),
     /** When set, taps on the map are passed back (used to draw a place's border). */
     onTap: ((Double, Double) -> Unit)? = null,
+    photos: List<MapPhoto> = emptyList(),
+    onPhotoTap: ((Int) -> Unit)? = null,
 ) {
     val tapHolder = remember { arrayOfNulls<((Double, Double) -> Unit)>(1) }
     tapHolder[0] = onTap
+    val photoTap = remember { arrayOfNulls<((Int) -> Unit)>(1) }
+    photoTap[0] = onPhotoTap
     val fitted = remember { booleanArrayOf(false) }
     val listening = remember { booleanArrayOf(false) }
     val context = LocalContext.current
@@ -74,17 +82,29 @@ fun DayMap(
             map.uiSettings.isScrollGesturesEnabled = interactive
             map.uiSettings.isZoomGesturesEnabled = interactive
             map.uiSettings.isAttributionEnabled = true
-            if (onTap != null && !listening[0]) { listening[0] = true; map.addOnMapClickListener { ll -> tapHolder[0]?.invoke(ll.latitude, ll.longitude); tapHolder[0] != null } }
+            if ((onTap != null || onPhotoTap != null) && !listening[0]) {
+                listening[0] = true
+                map.addOnMapClickListener { ll ->
+                    val hit = photoTap[0]?.let { map.queryRenderedFeatures(map.projection.toScreenLocation(ll), "photo-icons").firstOrNull() }
+                    val i = hit?.getNumberProperty("i")?.toInt()
+                    if (i != null) { photoTap[0]?.invoke(i); true }
+                    else { tapHolder[0]?.invoke(ll.latitude, ll.longitude); tapHolder[0] != null }
+                }
+            }
             // While drawing, keep the view where you put it instead of re-zooming on every tap.
             val fit = onTap == null || !fitted[0]
             val style = map.style
-            if (style != null && style.isFullyLoaded) { draw(map, style, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit); fitted[0] = true }
-            else map.setStyle(Style.Builder().fromUri(STYLE_URL)) { s -> draw(map, s, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit); fitted[0] = true }
+            if (style != null && style.isFullyLoaded) { draw(map, style, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit, photos); fitted[0] = true }
+            else map.setStyle(Style.Builder().fromUri(STYLE_URL)) { s -> draw(map, s, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit, photos); fitted[0] = true }
         }
     })
 }
 
-private fun draw(map: MapLibreMap, style: Style, lines: List<Pair<List<Pair<Double, Double>>, Long>>, pins: List<MapPin>, area: List<Pair<Double, Double>>?, fit: Boolean) {
+private fun draw(map: MapLibreMap, style: Style, lines: List<Pair<List<Pair<Double, Double>>, Long>>, pins: List<MapPin>, area: List<Pair<Double, Double>>?, fit: Boolean, photos: List<MapPhoto> = emptyList()) {
+    photos.forEachIndexed { i, p -> style.addImage("ph$i", p.badge) }
+    val photoJson = """{"type":"FeatureCollection","features":[${photos.mapIndexed { i, p ->
+        """{"type":"Feature","geometry":{"type":"Point","coordinates":[${p.lon},${p.lat}]},"properties":{"img":"ph$i","i":$i}}"""
+    }.joinToString(",")}]}"""
     val ring = area.orEmpty().let { if (it.size >= 3) it + it.first() else it }
     val areaJson = when {
         ring.size >= 4 -> """{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[${ring.joinToString(",") { "[${it.second},${it.first}]" }}]]},"properties":{}}]}"""
@@ -124,6 +144,13 @@ private fun draw(map: MapLibreMap, style: Style, lines: List<Pair<List<Pair<Doub
         ))
     }
 
+    (style.getSourceAs<GeoJsonSource>("photos"))?.setGeoJson(photoJson) ?: run {
+        style.addSource(GeoJsonSource("photos", photoJson))
+        style.addLayer(SymbolLayer("photo-icons", "photos").withProperties(
+            PropertyFactory.iconImage(Expression.get("img")), PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true),
+            PropertyFactory.iconSize(0.75f),
+        ))
+    }
     if (!fit) return
     val all = route.map { LatLng(it.first, it.second) } + pins.map { LatLng(it.lat, it.lon) } + area.orEmpty().map { LatLng(it.first, it.second) }
     when {

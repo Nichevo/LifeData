@@ -77,10 +77,12 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
         nextTrip = withContext(Dispatchers.IO) { db.trips().betweenNow(endMs, endMs + 60 * 60_000L).firstOrNull { it.startMs >= endMs } }
     }
     var elevationSource by remember { mutableStateOf("") }
+    var fixes by remember { mutableStateOf<List<app.lifedata.data.PointEntity>>(emptyList()) }
 
     LaunchedEffect(startMs, endMs) {
         stats = withContext(Dispatchers.IO) {
             val raw = db.points().between(startMs - 60_000, endMs + 60_000)
+            withContext(Dispatchers.Main) { fixes = raw.filter { it.accuracyM <= 50f } }
             fun calc(pts: List<app.lifedata.data.PointEntity>) = TripStats.of(
                 pts.map { TrackPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps, (it.demM ?: it.altitudeM)?.toDouble()) }, startMs, endMs)
             // Show what we have straight away, then add terrain heights when they arrive.
@@ -98,6 +100,13 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
     val onFoot = mode == app.lifedata.core.TravelMode.WALKING || mode == app.lifedata.core.TravelMode.RUNNING
     val s = stats
     val dayFmt = DateTimeFormatter.ofPattern("EEEE d MMMM")
+
+    // Photos taken on the trip, placed on the route where you were when you took them.
+    val (photos, askPhotos) = app.lifedata.ui.rememberPhotos(startMs, endMs)
+    var viewing by remember { mutableStateOf<Int?>(null) }
+    val mapPhotos = remember(photos, fixes) {
+        photos.orEmpty().mapNotNull { p -> p.thumb?.let { t -> whereAt(fixes, p.takenMs)?.let { (la, lo) -> app.lifedata.ui.MapPhoto(la, lo, app.lifedata.ui.mapBadge(t)) } } }
+    }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         item {
@@ -123,10 +132,20 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
             DayMap(
                 route = emptyList(),
                 routes = listOf(route to modeColor(mode)),
+                photos = mapPhotos,
+                onPhotoTap = { viewing = it },
                 pins = listOfNotNull(route.firstOrNull()?.let { MapPin(it.first, it.second, 0xFF1E7B44) }, route.lastOrNull()?.let { MapPin(it.first, it.second, 0xFFB3261E, highlight = true) }),
                 modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(16.dp)),
             )
             Spacer(Modifier.height(12.dp))
+        }
+        item {
+            if (askPhotos != null) TextButton(onClick = askPhotos) { Text("Show photos I took on this trip") }
+            else photos?.takeIf { it.isNotEmpty() }?.let { list ->
+                Text("Photos (${list.size}) · tap one, or a photo on the map", color = Quiet, fontSize = 12.sp)
+                app.lifedata.ui.PhotoStrip(list, height = 170)
+                Spacer(Modifier.height(8.dp))
+            }
         }
         if (s == null) { item { Text("Working it out…", color = Quiet) }; return@LazyColumn }
         item {
@@ -220,6 +239,7 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
             Spacer(Modifier.height(24.dp))
         }
     }
+    viewing?.let { i -> photos?.let { app.lifedata.ui.PhotoViewer(it, i) { viewing = null } } }
     if (choosing) trip?.let { t ->
         ModePicker(mode, onPick = { m -> vm.io { vm.repo.setTripMode(t, m) }; choosing = false }, onDismiss = { choosing = false })
     }
@@ -282,5 +302,21 @@ private fun LineChart(points: List<ChartPoint>, color: Color, filled: Boolean, u
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text("0 km", color = Quiet, fontSize = 11.sp)
         Text("%.1f km".format(maxKm), color = Quiet, fontSize = 11.sp)
+    }
+}
+
+
+/** Where you were at [t], from the nearest fixes either side (null if no fix within 5 minutes). */
+private fun whereAt(fixes: List<app.lifedata.data.PointEntity>, t: Long): Pair<Double, Double>? {
+    if (fixes.isEmpty()) return null
+    val after = fixes.indexOfFirst { it.timeMs >= t }
+    val a = if (after <= 0) null else fixes[after - 1]
+    val b = if (after < 0) null else fixes[after]
+    return when {
+        a != null && b != null -> {
+            val f = if (b.timeMs == a.timeMs) 0.0 else (t - a.timeMs).toDouble() / (b.timeMs - a.timeMs)
+            (a.lat + (b.lat - a.lat) * f) to (a.lon + (b.lon - a.lon) * f)
+        }
+        else -> (a ?: b)!!.takeIf { kotlin.math.abs(it.timeMs - t) <= 5 * 60_000L }?.let { it.lat to it.lon }
     }
 }
