@@ -33,6 +33,7 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.Dispatchers
+import app.lifedata.core.Area
 import kotlinx.coroutines.launch
 
 /**
@@ -115,7 +116,7 @@ class TrackingService : LifecycleService() {
         // time in each zone is measured more finely. Still Wi-Fi/cell based, so light on battery.
         app.appScope.launch {
             val zoned = app.db.places().allNow().any { p ->
-                p.zones != null && app.lifedata.core.Area.decode(p.area)?.let { app.lifedata.core.Area.contains(it, at.latitude, at.longitude) } == true
+                p.zones != null && Area.decode(p.area)?.let { Area.contains(it, at.latitude, at.longitude) } == true
             }
             if (zoned && prefs.mode == MODE_STILL) {
                 val finer = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 4 * 60_000L).setMinUpdateIntervalMillis(3 * 60_000L).build()
