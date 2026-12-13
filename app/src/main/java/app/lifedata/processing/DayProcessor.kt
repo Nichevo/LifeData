@@ -56,6 +56,8 @@ class DayProcessor(private val db: AppDatabase, private val zone: ZoneId = ZoneI
             when (s) {
                 is VisitSegment -> {
                     if (locked.any { it.startMs < s.endMs && it.endMs > s.startMs }) continue
+                    // A stop inside a trip you joined is a pause, not a visit.
+                    if (manualTrips.any { it.startMs <= s.startMs && it.endMs >= s.endMs }) continue
                     val place = matchOrCreate(s, places)
                     visits += VisitEntity(startMs = s.startMs, endMs = s.endMs, placeId = place.id)
                 }

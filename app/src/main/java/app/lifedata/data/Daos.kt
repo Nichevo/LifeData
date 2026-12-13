@@ -76,6 +76,7 @@ interface TripDao {
     @Query("SELECT * FROM trips WHERE startMs = :startMs LIMIT 1") fun starting(startMs: Long): Flow<TripEntity?>
     @Query("SELECT * FROM trips WHERE endMs > :from AND startMs < :to ORDER BY startMs") suspend fun betweenNow(from: Long, to: Long): List<TripEntity>
     @Update suspend fun update(t: TripEntity)
+    @Query("DELETE FROM trips WHERE id = :id") suspend fun delete(id: Long)
     @Insert suspend fun insertAll(t: List<TripEntity>)
     @Query("DELETE FROM trips WHERE source = 'auto' AND endMs > :from AND startMs < :to")
     suspend fun deleteAutoBetween(from: Long, to: Long)

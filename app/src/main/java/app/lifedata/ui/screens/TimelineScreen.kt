@@ -161,6 +161,13 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                         TextButton(onClick = { selected = null; onPlace(v.placeId) }) { Text("Place details") }
                     }
                     TextButton(onClick = { noting = v; selected = null }) { Text(if (v.note == null) "Add a note" else "Edit note") }
+                    val before = trips.lastOrNull { it.endMs in (v.startMs - 5 * 60_000)..(v.startMs + 5 * 60_000) }
+                    val after = trips.firstOrNull { it.startMs in (v.endMs - 5 * 60_000)..(v.endMs + 5 * 60_000) }
+                    if (before != null && after != null && before.id != after.id) {
+                        TextButton(onClick = { vm.io { vm.repo.joinTrips(before, after) }; selected = null }) {
+                            Text("Just a pause? Join the ${modeName(modeOf(before.mode)).lowercase()} either side")
+                        }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { picking = v; selected = null }) { Text("Reclassify") } },

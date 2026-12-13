@@ -105,6 +105,21 @@ class Repository(val db: AppDatabase) {
     suspend fun setTripMode(trip: app.lifedata.data.TripEntity, mode: app.lifedata.core.TravelMode) =
         db.trips().update(trip.copy(mode = mode.name, source = "manual"))
 
+    /**
+     * Makes [first] and [second] one trip: the stop between them becomes a pause. Visits in
+     * the gap are removed, and the joined trip is marked manual so re-processing keeps it.
+     */
+    suspend fun joinTrips(first: app.lifedata.data.TripEntity, second: app.lifedata.data.TripEntity) {
+        val (a, b) = if (first.startMs <= second.startMs) first to second else second to first
+        db.visits().betweenNow(a.endMs - 60_000, b.startMs + 60_000)
+            .filter { it.startMs >= a.endMs - 60_000 && it.endMs <= b.startMs + 60_000 }
+            .forEach { db.visits().delete(it.id) }
+        db.trips().betweenNow(a.endMs, b.startMs).filter { it.id != a.id && it.id != b.id && it.startMs >= a.endMs && it.endMs <= b.startMs }
+            .forEach { db.trips().delete(it.id) }
+        db.trips().delete(b.id)
+        db.trips().update(a.copy(endMs = maxOf(a.endMs, b.endMs), distanceM = a.distanceM + b.distanceM, source = "manual"))
+    }
+
     /** Merge [from] into [into]: all its visits move over and [from] is removed. */
     suspend fun mergePlaces(from: PlaceEntity, into: PlaceEntity) {
         db.visits().movePlace(from.id, into.id)

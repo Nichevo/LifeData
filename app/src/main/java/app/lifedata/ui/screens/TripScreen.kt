@@ -64,11 +64,18 @@ private val Earth = Color(0xFF8A6D3B)
 
 /** One trip in detail: the route, distance, time, speed or pace, climb, charts and km splits. */
 @Composable
-fun TripScreen(vm: MainViewModel, startMs: Long, endMs: Long, onBack: () -> Unit) {
+fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () -> Unit) {
     val context = LocalContext.current
     val db = remember { (context.applicationContext as LifeDataApp).db }
     val trip by remember(startMs) { db.trips().starting(startMs) }.collectAsState(initial = null)
+    // The trip can grow when you join it to the next one, so follow its saved end time.
+    val endMs = trip?.endMs ?: routeEndMs
     var stats by remember { mutableStateOf<TripStatsResult?>(null) }
+    var nextTrip by remember { mutableStateOf<app.lifedata.data.TripEntity?>(null) }
+    var joinMsg by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(endMs) {
+        nextTrip = withContext(Dispatchers.IO) { db.trips().betweenNow(endMs, endMs + 60 * 60_000L).firstOrNull { it.startMs >= endMs } }
+    }
     var elevationSource by remember { mutableStateOf("") }
 
     LaunchedEffect(startMs, endMs) {
@@ -104,6 +111,14 @@ fun TripScreen(vm: MainViewModel, startMs: Long, endMs: Long, onBack: () -> Unit
                 Text("  ${modeName(mode)}${if (trip?.source == "manual") " (set by you)" else ""}", color = Ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 androidx.compose.material3.OutlinedButton(onClick = { choosing = true }, enabled = trip != null) { Text("Wrong? Change") }
             }
+            nextTrip?.let { nt ->
+                val gap = nt.startMs - endMs
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { trip?.let { t -> vm.io { vm.repo.joinTrips(t, nt) }; joinMsg = "Joined. The stop is now a pause in this trip." } },
+                    enabled = trip != null, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                ) { Text("Join with the next trip (${modeName(modeOf(nt.mode)).lowercase()}, after a ${Fmt.duration(gap)} stop)") }
+            }
+            joinMsg?.let { Text(it, color = Quiet, fontSize = 12.sp) }
             Spacer(Modifier.height(8.dp))
             DayMap(
                 route = emptyList(),
@@ -115,7 +130,7 @@ fun TripScreen(vm: MainViewModel, startMs: Long, endMs: Long, onBack: () -> Unit
         }
         if (s == null) { item { Text("Working it out…", color = Quiet) }; return@LazyColumn }
         item {
-            Card {
+            Panel {
                 val cells = buildList {
                     add("Distance" to Fmt.distance(s.distanceM))
                     add("Time" to Fmt.duration(s.durationMs))
@@ -142,7 +157,7 @@ fun TripScreen(vm: MainViewModel, startMs: Long, endMs: Long, onBack: () -> Unit
             Spacer(Modifier.height(12.dp))
         }
         if (s.elevation.size >= 2) item {
-            Card {
+            Panel {
                 SectionLabel("Elevation")
                 LineChart(s.elevation, Earth, filled = true, unit = "m")
                 if (elevationSource.isNotEmpty()) Text("Heights from the $elevationSource", color = Quiet, fontSize = 11.sp)
@@ -150,14 +165,14 @@ fun TripScreen(vm: MainViewModel, startMs: Long, endMs: Long, onBack: () -> Unit
             Spacer(Modifier.height(12.dp))
         }
         if (s.speed.size >= 2) item {
-            Card {
+            Panel {
                 SectionLabel(if (onFoot) "Speed (km/h)" else "Speed")
                 LineChart(s.speed, Teal, filled = false, unit = "km/h")
             }
             Spacer(Modifier.height(12.dp))
         }
         if (s.splits.isNotEmpty() && s.distanceM >= 1000) item {
-            Card {
+            Panel {
                 SectionLabel("Splits")
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Text("km", Modifier.width(44.dp), color = Quiet, fontSize = 12.sp)
@@ -186,6 +201,11 @@ fun TripScreen(vm: MainViewModel, startMs: Long, endMs: Long, onBack: () -> Unit
         ModePicker(mode, onPick = { m -> vm.io { vm.repo.setTripMode(t, m) }; choosing = false }, onDismiss = { choosing = false })
     }
 }
+
+/** A card with room inside, so nothing touches the rounded edge. */
+@Composable
+private fun Panel(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) =
+    Card { Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), content = content) }
 
 @Composable
 private fun ModePicker(current: app.lifedata.core.TravelMode, onPick: (app.lifedata.core.TravelMode) -> Unit, onDismiss: () -> Unit) {
