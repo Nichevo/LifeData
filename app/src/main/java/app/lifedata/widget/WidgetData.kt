@@ -25,6 +25,9 @@ import java.time.format.DateTimeFormatter
 data class Slice(val name: String, val color: Long, val ms: Long, val deltaMs: Long = 0)
 data class GoalRow(val label: String, val value: String, val fraction: Float, val met: Boolean, val color: Long)
 data class TravelRow(val mode: String, val km: Double, val deltaKm: Double)
+/** A coloured stretch of today's strip, as fractions of the day. */
+data class DaySeg(val from: Float, val to: Float, val color: Long)
+data class VisitRow(val name: String, val startMs: Long, val ms: Long, val now: Boolean, val color: Long)
 
 /** Everything the widgets show, worked out once from the database. */
 data class WidgetSnapshot(
@@ -44,6 +47,20 @@ data class WidgetSnapshot(
     val travel: List<TravelRow>,
     val towns: Int,
     val longestKm: Double,
+    // Packed day and week widgets.
+    val daySegs: List<DaySeg> = emptyList(),
+    val nowFrac: Float = 0f,
+    val dayVisits: List<VisitRow> = emptyList(),
+    val dayPlaces: Int = 0,
+    val dayKm: Double = 0.0,
+    val dayOutMs: Long = 0,
+    /** This month so far by category, with the change from the same point last month. */
+    val monthTotals: List<Slice> = emptyList(),
+    /** Hours out of home for each day of this week, Monday first; null for days to come. */
+    val outByDay: List<Float?> = emptyList(),
+    val weekKm: Double = 0.0,
+    val weekKmDelta: Double = 0.0,
+    val weekPlaces: Int = 0,
 ) {
     companion object {
         /** Shown in the widget picker, so you can see what each widget will look like. */
@@ -61,6 +78,26 @@ data class WidgetSnapshot(
                 "December", List(31) { i -> if (i < 13) listOf(0.2f, 0.6f, 0.4f, 0.9f, 0.1f)[i % 5] else null }, 1,
                 listOf(TravelRow("Walking", 38.0, 6.0), TravelRow("Cycling", 12.0, -3.0), TravelRow("Driving", 412.0, -40.0)),
                 3, 64.0,
+                daySegs = listOf(
+                    DaySeg(0f, 0.34f, 0xFF3B6FD8), DaySeg(0.34f, 0.36f, 0xFF1F9A8A), DaySeg(0.36f, 0.47f, 0xFFC2417A),
+                    DaySeg(0.47f, 0.49f, 0xFF1F9A8A), DaySeg(0.49f, 0.6f, 0xFF3B6FD8), DaySeg(0.6f, 0.62f, 0xFF1F9A8A),
+                    DaySeg(0.62f, 0.68f, 0xFF7B5CD6), DaySeg(0.68f, 0.7f, 0xFF1F9A8A), DaySeg(0.7f, 0.79f, 0xFF3B6FD8),
+                ),
+                nowFrac = 0.79f,
+                dayVisits = listOf(
+                    VisitRow("Home", now - 108 * 60_000L, 108 * 60_000L, true, 0xFF3B6FD8),
+                    VisitRow("Les Mills", now - 245 * 60_000L, 65 * 60_000L, false, 0xFF7B5CD6),
+                    VisitRow("Home", now - 430 * 60_000L, 165 * 60_000L, false, 0xFF3B6FD8),
+                    VisitRow("Pak'nSave", now - 640 * 60_000L, 195 * 60_000L, false, 0xFFC2417A),
+                ),
+                dayPlaces = 4, dayKm = 3.1, dayOutMs = 380 * 60_000L,
+                monthTotals = listOf(
+                    Slice("Home", 0xFF3B6FD8, 196 * 3_600_000L, 8 * 3_600_000L), Slice("Work", 0xFFE07A2E, 61 * 3_600_000L, -5 * 3_600_000L),
+                    Slice("Exercise", 0xFF7B5CD6, 520 * 60_000L, 95 * 60_000L), Slice("Shopping", 0xFFC2417A, 340 * 60_000L, -40 * 60_000L),
+                    Slice("Travel", 0xFF1F9A8A, 13 * 3_600_000L, 70 * 60_000L),
+                ),
+                outByDay = listOf(9.5f, 10.2f, 8.8f, 3.1f, 9.9f, 5.4f, 6.3f),
+                weekKm = 96.0, weekKmDelta = 12.0, weekPlaces = 14,
             )
         }
 
@@ -123,7 +160,49 @@ data class WidgetSnapshot(
             val placeIds = live.filter { it.placeId != null && it.endMs > mo.startMs(zone) }.mapNotNull { it.placeId }.toSet()
             val towns = placeIds.mapNotNull { places[it]?.city?.takeIf { c -> c.isNotBlank() } }.toSet().size
 
+            // Today's strip and latest visits.
+            val dayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
+            val dayEnd = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val dayLen = (dayEnd - dayStart).toFloat()
+            fun colorOf(cat: Long) = tree.path(cat).firstOrNull()?.colorArgb ?: tree.byId[cat]?.colorArgb ?: 0xFF9AA0A6
+            val todays = live.filter { it.endMs > dayStart && it.startMs < dayEnd }.sortedBy { it.startMs }
+            val daySegs = todays.map { DaySeg(((maxOf(it.startMs, dayStart) - dayStart) / dayLen), ((minOf(it.endMs, dayEnd, now) - dayStart) / dayLen), colorOf(it.categoryId)) }
+                .filter { it.to > it.from }
+            val todayVisitEntries = todays.filter { it.placeId != null }
+            val dayVisits = todayVisitEntries.reversed().take(4).map { e ->
+                VisitRow(places[e.placeId]?.name ?: "Somewhere", e.startMs, minOf(e.endMs, now) - maxOf(e.startMs, dayStart),
+                    current != null && e.placeId == current.placeId && e.endMs == now, colorOf(e.categoryId))
+            }
+            val dayTrips = tripRows.filter { it.endMs > dayStart && it.startMs < dayEnd }
+            val outMs = { s0: Long, e0: Long -> live.filter { it.placeId == null || !tree.isWithin(it.categoryId, 1L) }
+                .sumOf { (minOf(it.endMs, e0) - maxOf(it.startMs, s0)).coerceAtLeast(0) } }
+            val monthTotals = rollups.totals(live, today, Period.MONTH, upToMs = now).filter { it.ms > 0 || it.previousMs > 0 }
+            val weekStart = wk.start
+            val outByDay = (0 until 7).map { i ->
+                val d = weekStart.plusDays(i.toLong())
+                if (d.isAfter(today)) null else {
+                    val s0 = d.atStartOfDay(zone).toInstant().toEpochMilli()
+                    val e0 = minOf(now, d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
+                    outMs(s0, e0) / 3_600_000f
+                }
+            }
+            val wkStartMs = wkRange.first
+            val prevWkStart = wkStartMs - 7 * 86_400_000L
+            val weekKm = tripRows.filter { it.startMs >= wkStartMs }.sumOf { it.distanceM } / 1000
+            val prevWeekKm = tripRows.filter { it.startMs >= prevWkStart && it.startMs < prevWkStart + (now - wkStartMs) }.sumOf { it.distanceM } / 1000
+
             return WidgetSnapshot(
+                daySegs = daySegs,
+                nowFrac = ((now - dayStart) / dayLen).coerceIn(0f, 1f),
+                dayVisits = dayVisits,
+                dayPlaces = todayVisitEntries.mapNotNull { it.placeId }.toSet().size,
+                dayKm = dayTrips.sumOf { it.distanceM } / 1000,
+                dayOutMs = outMs(dayStart, minOf(now, dayEnd)),
+                monthTotals = monthTotals.map { Slice(it.category.name, it.category.colorArgb, it.ms, it.deltaMs) },
+                outByDay = outByDay,
+                weekKm = weekKm,
+                weekKmDelta = weekKm - prevWeekKm,
+                weekPlaces = live.filter { it.placeId != null && it.endMs > wkStartMs }.mapNotNull { it.placeId }.toSet().size,
                 nowPlace = current?.let { places[it.placeId]?.name },
                 nowCategory = curCat?.let { c -> tree.path(c).joinToString(" › ") { it.name } },
                 nowColor = curCat?.let { tree.byId[it]?.colorArgb } ?: 0xFF9AA0A6,

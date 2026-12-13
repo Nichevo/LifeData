@@ -29,6 +29,7 @@ import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
@@ -38,6 +39,7 @@ import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
+import androidx.glance.text.TextAlign
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
@@ -95,6 +97,52 @@ private fun donut(slices: List<Slice>, px: Int = 240): Bitmap {
 }
 
 private fun clock(ms: Long) = Fmt.clock(ms, ZoneId.systemDefault())
+
+/** Short durations for tight spaces: 58h, 3h40, 45m. */
+private fun short(ms: Long): String {
+    val mins = abs(ms) / 60_000
+    val h = mins / 60
+    return when { h >= 10 -> "${h}h"; h > 0 -> "${h}h%02d".format(mins % 60); else -> "${mins}m" }
+}
+/** Changes: +50m, +1.3h, +12h. */
+private fun tinyDelta(ms: Long): String {
+    val mins = abs(ms) / 60_000
+    return when { mins < 60 -> "${mins}m"; mins < 600 -> "%.1fh".format(mins / 60.0); else -> "${mins / 60}h" }
+}
+private fun signed(ms: Long) = if (abs(ms) < 60_000) "same" else (if (ms > 0) "+" else "−") + tinyDelta(ms)
+private fun deltaColor(ms: Long) = if (abs(ms) < 60_000) Quiet else if (ms > 0) Up else Down
+
+/** Today as one colour strip, with a dark marker at now. */
+private fun dayStrip(segs: List<DaySeg>, nowFrac: Float, w: Int = 900, h: Int = 48): Bitmap {
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val cv = Canvas(bmp)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    val top = 6f; val bottom = h - 6f
+    p.color = 0xFFEDEDEA.toInt(); cv.drawRoundRect(RectF(0f, top, w.toFloat(), bottom), 10f, 10f, p)
+    segs.forEach { sg -> p.color = sg.color.toInt(); cv.drawRect(RectF(sg.from * w, top, (sg.to * w).coerceAtLeast(sg.from * w + 2), bottom), p) }
+    p.color = 0xFF1A1A1A.toInt(); val x = nowFrac * w
+    cv.drawRoundRect(RectF((x - 3).coerceAtLeast(0f), 0f, (x + 3).coerceAtMost(w.toFloat()), h.toFloat()), 3f, 3f, p)
+    return bmp
+}
+
+/** Hours out each day of the week as small bars; today is darker. */
+private fun dayBars(hours: List<Float?>, todayIndex: Int, w: Int = 700, h: Int = 120): Bitmap {
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val cv = Canvas(bmp)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    val max = (hours.filterNotNull().maxOrNull() ?: 1f).coerceAtLeast(4f)
+    val slot = w / 7f; val bw = slot * 0.62f
+    for (i in 0 until 7) {
+        val v = hours.getOrNull(i)
+        val left = i * slot + (slot - bw) / 2
+        p.color = 0xFFEDEDEA.toInt(); cv.drawRoundRect(RectF(left, 0f, left + bw, h.toFloat()), 8f, 8f, p)
+        if (v != null && v > 0) {
+            p.color = (if (i == todayIndex) 0xFF3B6FD8 else 0xFF9DB7EC).toInt()
+            cv.drawRoundRect(RectF(left, h - (v / max) * h, left + bw, h.toFloat()), 8f, 8f, p)
+        }
+    }
+    return bmp
+}
 
 // ---- Widgets -------------------------------------------------------------------------------
 
@@ -283,6 +331,142 @@ class NowFixWidget : LifeWidget(DpSize(250.dp, 110.dp)) {
     }
 }
 
+/** Packed 4x2: today's colour strip, your latest visits, and this week and month against the last. */
+class DayTimelineWidget : LifeWidget(DpSize(250.dp, 110.dp)) {
+    @Composable override fun Content(context: Context, s: WidgetSnapshot) = Box(
+        GlanceModifier.fillMaxSize().background(White).cornerRadius(24.dp).padding(horizontal = 14.dp, vertical = 11.dp).clickable(open(context, "timeline")),
+    ) {
+        Column(GlanceModifier.fillMaxSize()) {
+            Column(GlanceModifier.fillMaxWidth()) {
+                Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(GlanceModifier.defaultWeight()) { Label("Today") }
+                    Text("${s.dayPlaces} ${if (s.dayPlaces == 1) "place" else "places"} · %.1f km · out ${short(s.dayOutMs)}".format(s.dayKm),
+                        style = TextStyle(color = Quiet, fontSize = 11.sp), maxLines = 1)
+                }
+                Spacer(GlanceModifier.height(4.dp))
+                Image(ImageProvider(dayStrip(s.daySegs, s.nowFrac)), contentDescription = "Today as a colour strip",
+                    modifier = GlanceModifier.fillMaxWidth().height(13.dp), contentScale = ContentScale.FillBounds)
+                Row(GlanceModifier.fillMaxWidth()) {
+                    listOf("12am", "6am", "12pm", "6pm", "12am").forEachIndexed { i, t ->
+                        Text(t, GlanceModifier.defaultWeight(), style = TextStyle(color = Quiet, fontSize = 9.sp,
+                            textAlign = when (i) { 0 -> TextAlign.Start; 4 -> TextAlign.End; else -> TextAlign.Center }))
+                    }
+                }
+            }
+            Spacer(GlanceModifier.height(3.dp))
+            Column(GlanceModifier.fillMaxWidth()) {
+                if (s.dayVisits.isEmpty()) Text("No visits yet today", style = TextStyle(color = Quiet, fontSize = 12.sp))
+                s.dayVisits.chunked(2).forEach { pair ->
+                    Row(GlanceModifier.fillMaxWidth().padding(vertical = 1.dp)) {
+                        pair.forEachIndexed { i, v ->
+                            if (i == 1) Spacer(GlanceModifier.width(10.dp))
+                            Row(GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
+                                Dot(v.color); Spacer(GlanceModifier.width(5.dp))
+                                Text(v.name + if (v.now) ", now" else ", " + clock(v.startMs).substringBefore(" "), GlanceModifier.defaultWeight(),
+                                    style = TextStyle(color = Ink, fontSize = 12.sp), maxLines = 1)
+                                Text(short(v.ms), style = TextStyle(color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold))
+                            }
+                        }
+                        if (pair.size == 1) { Spacer(GlanceModifier.width(10.dp)); Box(GlanceModifier.defaultWeight()) {} }
+                    }
+                }
+            }
+            Spacer(GlanceModifier.defaultWeight())
+            Compare("Week", s.week)
+            Compare("Month", s.monthTotals)
+        }
+    }
+}
+
+/** One footer line: the top three categories and how each changed against the last period. */
+@Composable
+private fun Compare(title: String, slices: List<Slice>) {
+    Row(GlanceModifier.fillMaxWidth().padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("$title vs last", GlanceModifier.width(76.dp), style = TextStyle(color = Quiet, fontSize = 10.5.sp), maxLines = 1)
+        if (slices.isEmpty()) Text("nothing yet", style = TextStyle(color = Quiet, fontSize = 10.5.sp))
+        slices.take(3).forEach { w ->
+            Row(GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
+                Text("${w.name} ", style = TextStyle(color = Ink, fontSize = 10.5.sp), maxLines = 1)
+                Text(signed(w.deltaMs), style = TextStyle(color = deltaColor(w.deltaMs), fontSize = 10.5.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+            }
+        }
+    }
+}
+
+/** Packed 4x2: now, time out each day, goals, and every category this week and month against the last. */
+class WeekGlanceWidget : LifeWidget(DpSize(250.dp, 110.dp)) {
+    @Composable override fun Content(context: Context, s: WidgetSnapshot) = Box(
+        GlanceModifier.fillMaxSize().background(White).cornerRadius(24.dp).padding(horizontal = 14.dp, vertical = 11.dp).clickable(open(context, "trends")),
+    ) {
+        Row(GlanceModifier.fillMaxSize()) {
+            Column(GlanceModifier.defaultWeight().fillMaxSize()) {
+                Column(GlanceModifier.fillMaxWidth().clickable(open(context, "timeline"))) {
+                    Label("Now")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Dot(s.nowColor); Spacer(GlanceModifier.width(5.dp))
+                        Text(s.nowPlace ?: if (s.moving) "On the move" else "Between places",
+                            style = TextStyle(color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                    }
+                    if (s.nowPlace != null) Text(listOfNotNull(s.nowSinceMs?.let { clock(it) }, short(s.nowMs)).joinToString(" · "),
+                        style = TextStyle(color = Quiet, fontSize = 10.5.sp), maxLines = 1)
+                }
+                Spacer(GlanceModifier.defaultWeight())
+                Column(GlanceModifier.fillMaxWidth()) {
+                    Label("Out each day")
+                    Spacer(GlanceModifier.height(2.dp))
+                    val todayIndex = s.outByDay.indexOfLast { it != null }
+                    Image(ImageProvider(dayBars(s.outByDay, todayIndex)), contentDescription = "Hours out each day this week",
+                        modifier = GlanceModifier.fillMaxWidth().height(22.dp), contentScale = ContentScale.FillBounds)
+                    Row(GlanceModifier.fillMaxWidth()) {
+                        listOf("M", "T", "W", "T", "F", "S", "S").forEachIndexed { i, d ->
+                            Text(d, GlanceModifier.defaultWeight(), style = TextStyle(color = if (i == todayIndex) Ink else Quiet, fontSize = 9.sp,
+                                fontWeight = if (i == todayIndex) FontWeight.Bold else FontWeight.Normal, textAlign = TextAlign.Center))
+                        }
+                    }
+                }
+                Spacer(GlanceModifier.defaultWeight())
+                Column(GlanceModifier.fillMaxWidth()) {
+                    s.goals.take(1).forEach { g ->
+                        Row(GlanceModifier.fillMaxWidth()) {
+                            Text(g.label.substringBefore(":"), GlanceModifier.defaultWeight(), style = TextStyle(color = Ink, fontSize = 10.5.sp), maxLines = 1)
+                            Text(g.value + if (g.met) " ✓" else "", style = TextStyle(color = if (g.met) Up else Ink, fontSize = 10.5.sp, fontWeight = FontWeight.Bold))
+                        }
+                        LinearProgressIndicator(g.fraction, GlanceModifier.fillMaxWidth().height(4.dp), color = c(g.color), backgroundColor = Track)
+                    }
+                    if (s.goals.isEmpty()) Text("%.0f km · ${s.weekPlaces} places".format(s.weekKm), style = TextStyle(color = Quiet, fontSize = 10.5.sp), maxLines = 1)
+                }
+            }
+            Spacer(GlanceModifier.width(12.dp))
+            Column(GlanceModifier.defaultWeight().fillMaxSize()) {
+                Row(GlanceModifier.fillMaxWidth()) {
+                    Box(GlanceModifier.defaultWeight()) { Label("This week") }
+                    Text("vs wk", GlanceModifier.width(36.dp), style = TextStyle(color = Quiet, fontSize = 9.5.sp, textAlign = TextAlign.End))
+                    Text("vs mo", GlanceModifier.width(36.dp), style = TextStyle(color = Quiet, fontSize = 9.5.sp, textAlign = TextAlign.End))
+                }
+                Spacer(GlanceModifier.height(2.dp))
+                val month = s.monthTotals.associateBy { it.name }
+                Column(GlanceModifier.fillMaxWidth()) {
+                    if (s.week.isEmpty()) Text("Nothing yet this week", style = TextStyle(color = Quiet, fontSize = 11.sp))
+                    s.week.take(5).forEach { w ->
+                        Row(GlanceModifier.fillMaxWidth().padding(vertical = 0.5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Dot(w.color); Spacer(GlanceModifier.width(4.dp))
+                            Text(w.name, GlanceModifier.defaultWeight(), style = TextStyle(color = Ink, fontSize = 11.sp), maxLines = 1)
+                            Spacer(GlanceModifier.width(4.dp))
+                            Text(short(w.ms), style = TextStyle(color = Ink, fontSize = 11.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                            Text(signed(w.deltaMs), GlanceModifier.width(36.dp), style = TextStyle(color = deltaColor(w.deltaMs), fontSize = 10.sp, textAlign = TextAlign.End), maxLines = 1)
+                            val m = month[w.name]?.deltaMs ?: 0L
+                            Text(signed(m), GlanceModifier.width(36.dp), style = TextStyle(color = deltaColor(m), fontSize = 10.sp, textAlign = TextAlign.End), maxLines = 1)
+                        }
+                    }
+                }
+                Spacer(GlanceModifier.defaultWeight())
+                Text("%.0f km travelled (${if (s.weekKmDelta >= 0) "+" else "−"}%.0f) · ${s.weekPlaces} places".format(s.weekKm, abs(s.weekKmDelta)),
+                    style = TextStyle(color = Quiet, fontSize = 10.sp), maxLines = 1)
+            }
+        }
+    }
+}
+
 class TodayWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = TodayWidget() }
 class NowWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = NowWidget() }
 class GoalsWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = GoalsWidget() }
@@ -290,9 +474,11 @@ class WeekWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWid
 class MonthWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = MonthWidget() }
 class TravelWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = TravelWidget() }
 class NowFixWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = NowFixWidget() }
+class DayTimelineWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = DayTimelineWidget() }
+class WeekGlanceWidgetReceiver : GlanceAppWidgetReceiver() { override val glanceAppWidget: GlanceAppWidget = WeekGlanceWidget() }
 
 object WidgetUpdater {
-    private val all: List<GlanceAppWidget> get() = listOf(TodayWidget(), NowWidget(), GoalsWidget(), WeekWidget(), MonthWidget(), TravelWidget(), NowFixWidget())
+    private val all: List<GlanceAppWidget> get() = listOf(TodayWidget(), NowWidget(), GoalsWidget(), WeekWidget(), MonthWidget(), TravelWidget(), NowFixWidget(), DayTimelineWidget(), WeekGlanceWidget())
 
     suspend fun updateAll(context: Context) { all.forEach { runCatching { it.updateAll(context) } } }
 
@@ -307,6 +493,7 @@ object WidgetUpdater {
         listOf(
             TodayWidgetReceiver::class, NowWidgetReceiver::class, GoalsWidgetReceiver::class, WeekWidgetReceiver::class,
             MonthWidgetReceiver::class, TravelWidgetReceiver::class, NowFixWidgetReceiver::class,
+            DayTimelineWidgetReceiver::class, WeekGlanceWidgetReceiver::class,
         ).filter { it.java.name !in done }.forEach { r ->
             // Returns false when Android's rate limit says "not now"; we try the rest on a later start.
             val ok = runCatching { m.setWidgetPreviews(r) }.getOrDefault(false)

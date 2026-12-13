@@ -9,11 +9,15 @@
     <string name="widget_month_desc">This month at a glance: darker days are days spent out.</string>
     <string name="widget_travel_desc">Distance walked, cycled and driven this month, and the change.</string>
     <string name="widget_nowfix_desc">Where you are now, with buttons to fix the place or add a note.</string>
+    <string name="widget_daytimeline_desc">Today as a colour strip with your latest visits, plus this week and this month against the last.</string>
+    <string name="widget_weekglance_desc">Where you are now, time out each day, your top goal, and every category this week and month against the last.</string>
     <string name="widget_today_label">Today so far</string>
     <string name="widget_now_label">Now</string>
     <string name="widget_goals_label">Goals this week</string>
     <string name="widget_week_label">This week vs last</string>
     <string name="widget_month_label">Month at a glance</string>
     <string name="widget_travel_label">Travel this month</string>
+    <string name="widget_daytimeline_label">Day timeline, packed</string>
+    <string name="widget_weekglance_label">Week at a glance, packed</string>
     <string name="widget_nowfix_label">Now, with fix and note</string>
 </resources>
