@@ -111,6 +111,15 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                                 val to = if (item.endMs > dayEnd) "${Fmt.clock(item.endMs, vm.zone)} next day" else Fmt.clock(item.endMs, vm.zone)
                                 Text("$from to $to", color = Quiet, fontSize = 12.5.sp)
                                 item.note?.let { Text(it, color = Ink, fontSize = 12.5.sp, maxLines = 1) }
+                                if (place?.area != null) siteOf(item, place, points)?.let { r ->
+                                    val zones = app.lifedata.core.SiteBreakdown.decode(place.zones)
+                                    val bits = zones.mapNotNull { z -> r.zoneMs[z.name]?.takeIf { it >= 60_000 }?.let { "${z.name} ${Fmt.duration(it)}" } } +
+                                        listOfNotNull(
+                                            r.elsewhereMs.takeIf { it >= 60_000 && zones.isNotEmpty() }?.let { "away ${Fmt.duration(it)}" },
+                                            r.walks.takeIf { it.isNotEmpty() }?.let { "walked ${Fmt.distance(r.walkM)}" },
+                                        )
+                                    if (bits.isNotEmpty()) Text(bits.joinToString(" · "), color = Color(0xFF2E9E5B), fontSize = 12.5.sp, maxLines = 2)
+                                }
                             }
                             // Only the part that falls on this day counts here, so the day adds up to 24h.
                             Text(Fmt.duration(minOf(item.endMs, vm.startOf(day.plusDays(1))) - maxOf(item.startMs, vm.startOf(day))), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -138,8 +147,11 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
             text = {
                 Column {
                     place?.let { p ->
+                        val site = if (p.area != null) siteOf(v, p, points) else null
                         DayMap(
                             route = emptyList(),
+                            routes = site?.walks.orEmpty().map { it.route to modeColor(app.lifedata.core.TravelMode.WALKING) },
+                            area = app.lifedata.core.Area.decode(p.area),
                             pins = listOf(MapPin(p.lat, p.lon, tree.byId[vm.categoryOf(v)]?.colorArgb ?: 0xFF9AA0A6, highlight = true)),
                             modifier = Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(12.dp)),
                         )
@@ -147,6 +159,12 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                     }
                     Text("${Fmt.clock(v.startMs, vm.zone)} to ${Fmt.clock(v.endMs, vm.zone)}, ${Fmt.duration(v.endMs - v.startMs)}")
                     Text("Category: ${tree.path(vm.categoryOf(v)).joinToString(" › ") { it.name }}")
+                    if (place?.area != null) siteOf(v, place, points)?.let { r ->
+                        val zones = app.lifedata.core.SiteBreakdown.decode(place.zones)
+                        zones.forEach { z -> Text("${z.name}: ${Fmt.duration(r.zoneMs[z.name] ?: 0)}") }
+                        Text((if (zones.isEmpty()) "On site: " else "Elsewhere on site: ") + Fmt.duration(r.elsewhereMs))
+                        if (r.walks.isNotEmpty()) Text("Walking around: ${r.walks.size} walks, ${Fmt.distance(r.walkM)}, ${Fmt.duration(r.walkMs)}", color = Color(0xFF2E9E5B))
+                    }
                     if (v.locked) Text("Edited by you, so automatic processing leaves it alone.", color = Quiet, fontSize = 12.sp)
                     v.note?.let { Text("“$it”", Modifier.padding(top = 6.dp), color = Ink, fontSize = 14.sp) }
                     app.lifedata.connect.VisitHappenings(v.startMs, v.endMs)
@@ -215,4 +233,16 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
             onSave = { s, e -> vm.io { vm.repo.addManualVisit(p.id, s, e) }; addAt = null },
             onDismiss = { addAt = null })
     }
+}
+
+
+/** How a stay at a bordered site splits into zones, elsewhere and walks, from that day's points. */
+internal fun siteOf(v: VisitEntity, place: app.lifedata.data.PlaceEntity, points: List<app.lifedata.data.PointEntity>): app.lifedata.core.SiteResult? {
+    val end = minOf(v.endMs, System.currentTimeMillis())
+    val pts = points.filter { it.timeMs in v.startMs..end }
+    if (pts.isEmpty()) return null
+    return app.lifedata.core.SiteBreakdown.of(
+        pts.map { app.lifedata.core.TrackPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps, null) },
+        v.startMs, end, app.lifedata.core.SiteBreakdown.decode(place.zones),
+    )
 }

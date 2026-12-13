@@ -48,6 +48,8 @@ data class PlaceEntity(
     val country: String? = null,
     /** A border you drew around the place ("lat,lon;lat,lon;…"). Anywhere inside counts as here. */
     val area: String? = null,
+    /** Named zones inside the border, e.g. a desk ("Desk=lat,lon;…|…"). */
+    val zones: String? = null,
 )
 
 @Entity(tableName = "visits", indices = [Index("startMs"), Index("placeId")])

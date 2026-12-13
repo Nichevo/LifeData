@@ -86,6 +86,14 @@ class Repository(val db: AppDatabase) {
         return others.size
     }
 
+    /** Adds, redraws or (with no corners) removes a named zone inside a place, e.g. "Desk". */
+    suspend fun setPlaceZone(place: PlaceEntity, oldName: String?, name: String, corners: List<Pair<Double, Double>>) {
+        val fresh = db.places().allNow().firstOrNull { it.id == place.id } ?: place
+        val zones = app.lifedata.core.SiteBreakdown.decode(fresh.zones).filter { it.name != oldName && it.name != name }
+        val next = if (corners.size >= 3) zones + app.lifedata.core.Zone(app.lifedata.core.SiteBreakdown.clean(name), corners) else zones
+        db.places().update(fresh.copy(zones = app.lifedata.core.SiteBreakdown.encode(next).ifBlank { null }))
+    }
+
     /** Back-to-back visits to one place under 45 min apart become one; the walks between are dropped. */
     private suspend fun joinVisits(placeId: Long) {
         val visits = db.visits().allNow().filter { it.placeId == placeId }.sortedBy { it.startMs }

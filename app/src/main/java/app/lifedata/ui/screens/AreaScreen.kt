@@ -92,3 +92,56 @@ fun AreaScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit) {
         }
     }
 }
+
+/**
+ * Draw a named zone inside a bordered place, such as your desk. Shown with the place's border
+ * for reference. Indoors the phone is only good to roughly 20 to 40 m, so zones smaller than
+ * that won't be told apart reliably.
+ */
+@Composable
+fun ZoneScreen(vm: MainViewModel, placeId: Long, zoneName: String?, onBack: () -> Unit) {
+    val places by vm.places.collectAsState()
+    val place = places.firstOrNull { it.id == placeId }
+    if (place == null) { androidx.compose.runtime.LaunchedEffect(Unit) { if (places.isNotEmpty()) onBack() }; return }
+    val existing = app.lifedata.core.SiteBreakdown.decode(place.zones).firstOrNull { it.name == zoneName }
+    val corners = remember(placeId, zoneName) { mutableStateListOf<Pair<Double, Double>>().apply { existing?.let { addAll(it.area) } } }
+    var name by remember(zoneName) { mutableStateOf(zoneName ?: "Desk") }
+    var result by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val border = Area.decode(place.area).orEmpty()
+    val others = app.lifedata.core.SiteBreakdown.decode(place.zones).filter { it.name != zoneName }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+        TextButton(onClick = onBack, modifier = Modifier.padding(top = 8.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null); Text(" Back") }
+        Text(if (zoneName == null) "New zone in ${place.name}" else "Zone: $zoneName", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        androidx.compose.material3.OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+        Text("Tap the corners of the zone. Make it at least about 30 m across: indoors the phone is only accurate to roughly 20 to 40 m.",
+            color = Quiet, fontSize = 12.5.sp, modifier = Modifier.padding(top = 6.dp))
+        DayMap(
+            route = emptyList(),
+            routes = (listOf(if (border.size >= 3) border + border.first() else border) + others.map { it.area + it.area.first() }).map { it to 0xFF9AA0A6L },
+            pins = corners.map { MapPin(it.first, it.second, 0xFF1A1A1A) },
+            area = corners.toList().ifEmpty { null },
+            onTap = { lat, lon -> corners.add(lat to lon); result = null },
+            modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 10.dp).clip(RoundedCornerShape(16.dp)),
+        )
+        Text(result ?: if (corners.size < 3) "${corners.size} of at least 3 corners" else "${corners.size} corners", color = Ink, fontSize = 13.sp)
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { if (corners.isNotEmpty()) corners.removeAt(corners.lastIndex) }, enabled = corners.isNotEmpty()) { Text("Undo") }
+            if (zoneName != null) OutlinedButton(onClick = {
+                scope.launch { withContext(Dispatchers.IO) { vm.repo.setPlaceZone(place, zoneName, zoneName, emptyList()) }; onBack() }
+            }) { Text("Delete") }
+            Button(
+                onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { vm.repo.setPlaceZone(place, zoneName, name, corners.toList()) }
+                        result = "Saved."
+                        onBack()
+                    }
+                },
+                enabled = corners.size >= 3 && name.isNotBlank(),
+                modifier = Modifier.weight(1f),
+            ) { Text("Save") }
+        }
+    }
+}

@@ -155,10 +155,17 @@ class MainActivity : FragmentActivity() {
                             )
                         }
                         composable("place/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
-                            PlaceScreen(vm, e.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onDrawArea = { nav.navigate("area/$it") })
+                            PlaceScreen(vm, e.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onDrawArea = { nav.navigate("area/$it") },
+                                onZone = { id, z -> nav.navigate("zone/$id" + (z?.let { "?name=" + android.net.Uri.encode(it) } ?: "")) })
                         }
                         composable("area/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                             app.lifedata.ui.screens.AreaScreen(vm, e.arguments!!.getLong("id"), onBack = { nav.popBackStack() })
+                        }
+                        composable(
+                            "zone/{id}?name={name}",
+                            arguments = listOf(navArgument("id") { type = NavType.LongType }, navArgument("name") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                        ) { e ->
+                            app.lifedata.ui.screens.ZoneScreen(vm, e.arguments!!.getLong("id"), e.arguments!!.getString("name"), onBack = { nav.popBackStack() })
                         }
                     }
                 }

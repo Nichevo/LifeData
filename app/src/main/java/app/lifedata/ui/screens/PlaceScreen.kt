@@ -50,7 +50,7 @@ import java.time.Instant
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea: (Long) -> Unit = {}) {
+fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea: (Long) -> Unit = {}, onZone: (Long, String?) -> Unit = { _, _ -> }) {
     val places by vm.places.collectAsState()
     val tree by vm.tree.collectAsState()
     val place = places.firstOrNull { it.id == placeId }
@@ -83,6 +83,7 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea
             OutlinedButton(onClick = { onDrawArea(place.id) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 Text(if (place.area == null) "Draw a border around this place" else "Edit the border")
             }
+            if (place.area != null) SiteSection(vm, place, visits, onZone)
             place.osmType?.takeIf { it != "none" }?.let { Text(it.replace("/", " · ").replace('_', ' '), Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp) }
             OutlinedTextField(
                 name, { name = it }, label = { Text("Name") }, singleLine = true,
@@ -178,5 +179,57 @@ private fun Stat(value: String, label: String, modifier: Modifier) {
             Text(value, color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text(label, color = Quiet, fontSize = 12.sp)
         }
+    }
+}
+
+
+/** Zones inside a bordered place, and this week's split: in each zone, elsewhere on site, walking. */
+@Composable
+private fun SiteSection(vm: MainViewModel, place: app.lifedata.data.PlaceEntity, visits: List<VisitEntity>, onZone: (Long, String?) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val zones = app.lifedata.core.SiteBreakdown.decode(place.zones)
+    val weekStart = vm.startOf(java.time.LocalDate.now(vm.zone).with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)))
+    val weekVisits = visits.filter { it.endMs > weekStart }
+    var week by remember { mutableStateOf<List<app.lifedata.core.SiteResult>?>(null) }
+    LaunchedEffect(place.zones, weekVisits.size) {
+        week = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val db = (context.applicationContext as app.lifedata.LifeDataApp).db
+            weekVisits.map { v ->
+                val s = maxOf(v.startMs, weekStart); val e = minOf(v.endMs, System.currentTimeMillis())
+                val pts = db.points().between(s, e + 1).map { app.lifedata.core.TrackPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps, null) }
+                app.lifedata.core.SiteBreakdown.of(pts, s, e, zones)
+            }
+        }
+    }
+    SectionLabel("Inside ${place.name}")
+    Card {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+            week?.let { rs ->
+                val walkMs = rs.sumOf { it.walkMs }; val walkM = rs.sumOf { it.walkM }
+                Text("This week", color = Quiet, fontSize = 12.sp)
+                zones.forEach { z -> SiteRow(z.name, Fmt.duration(rs.sumOf { it.zoneMs[z.name] ?: 0L })) }
+                SiteRow(if (zones.isEmpty()) "On site" else "Elsewhere on site", Fmt.duration(rs.sumOf { it.elsewhereMs }))
+                SiteRow("Walking around", "${Fmt.duration(walkMs)} · ${Fmt.distance(walkM)} in ${rs.sumOf { it.walks.size }} walks")
+            }
+            Text("Zones", color = Quiet, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+            zones.forEach { z ->
+                Row(Modifier.fillMaxWidth().clickable { onZone(place.id, z.name) }.padding(vertical = 8.dp)) {
+                    Text(z.name, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f)); Text("Edit", color = Quiet, fontSize = 13.sp)
+                }
+            }
+            OutlinedButton(onClick = { onZone(place.id, null) }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                Text(if (zones.isEmpty()) "Add a zone, e.g. your desk" else "Add another zone")
+            }
+            Text("Zones are judged from the phone's location indoors, which is good to roughly 20 to 40 m, and while you sit still the phone checks in every few minutes. Treat desk time as a close estimate.",
+                color = Quiet, fontSize = 11.5.sp, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun SiteRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(label, color = Ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text(value, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }
 }

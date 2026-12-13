@@ -111,6 +111,18 @@ class TrackingService : LifecycleService() {
             .setMinUpdateIntervalMillis(10 * 60_000L)
             .build()
         fused.requestLocationUpdates(cheap, callback, Looper.getMainLooper())
+        // Inside a place with zones (a desk at work, say), check in every 4 minutes instead, so
+        // time in each zone is measured more finely. Still Wi-Fi/cell based, so light on battery.
+        app.appScope.launch {
+            val zoned = app.db.places().allNow().any { p ->
+                p.zones != null && app.lifedata.core.Area.decode(p.area)?.let { app.lifedata.core.Area.contains(it, at.latitude, at.longitude) } == true
+            }
+            if (zoned && prefs.mode == MODE_STILL) {
+                val finer = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 4 * 60_000L).setMinUpdateIntervalMillis(3 * 60_000L).build()
+                fused.removeLocationUpdates(callback)
+                fused.requestLocationUpdates(finer, callback, Looper.getMainLooper())
+            }
+        }
         val fence = Geofence.Builder()
             .setRequestId("here")
             .setCircularRegion(at.latitude, at.longitude, 150f)
