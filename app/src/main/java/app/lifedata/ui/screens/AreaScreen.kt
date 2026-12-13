@@ -76,6 +76,14 @@ fun AreaScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit) {
             },
             color = Ink, fontSize = 13.sp,
         )
+        OutlinedButton(onClick = {
+            result = "Looking at your visits…"
+            scope.launch {
+                val b = withContext(Dispatchers.IO) { vm.repo.suggestBorder(place) }
+                if (b == null) result = "Not enough recorded visits here yet to suggest a border. Try again after a few days."
+                else { corners.clear(); corners.addAll(b); result = "Suggested from your last 60 days here. Adjust it with Undo or Clear, or tap to add corners, then Save." }
+            }
+        }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Suggest a border from my visits") }
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { if (corners.isNotEmpty()) corners.removeAt(corners.lastIndex) }, enabled = corners.isNotEmpty()) { Text("Undo") }
             OutlinedButton(onClick = { corners.clear(); result = null }, enabled = corners.isNotEmpty()) { Text("Clear") }
@@ -125,6 +133,14 @@ fun ZoneScreen(vm: MainViewModel, placeId: Long, zoneName: String?, onBack: () -
             onTap = { lat, lon -> corners.add(lat to lon); result = null },
             modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 10.dp).clip(RoundedCornerShape(16.dp)),
         )
+        OutlinedButton(onClick = {
+            result = "Looking at where you sit still…"
+            scope.launch {
+                val z = withContext(Dispatchers.IO) { vm.repo.suggestZone(place) }
+                if (z == null) result = "Not enough accurate fixes here yet to suggest a zone. Try again after a few days."
+                else { corners.clear(); corners.addAll(z.first); result = "This is where you spent %.0f%% of your still time here in the last 30 days. Adjust it if needed, then Save.".format(z.second * 100) }
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Suggest from where I sit longest") }
         Text(result ?: if (corners.size < 3) "${corners.size} of at least 3 corners" else "${corners.size} corners", color = Ink, fontSize = 13.sp)
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { if (corners.isNotEmpty()) corners.removeAt(corners.lastIndex) }, enabled = corners.isNotEmpty()) { Text("Undo") }

@@ -86,6 +86,37 @@ class Repository(val db: AppDatabase) {
         return others.size
     }
 
+    /**
+     * A suggested border from the last [days] days: fixes during visits to this place and to
+     * places within 500 m of it (other buildings on the site), and on short walks between them.
+     */
+    suspend fun suggestBorder(place: PlaceEntity, days: Int = 60): List<Pair<Double, Double>>? {
+        val since = System.currentTimeMillis() - days * 86_400_000L
+        val nearIds = db.places().allNow().filter { app.lifedata.core.Geo.distanceM(it.lat, it.lon, place.lat, place.lon) <= 500 }.map { it.id }.toSet() + place.id
+        val stays = db.visits().allNow().filter { it.placeId in nearIds && it.endMs > since }.sortedBy { it.startMs }
+        if (stays.isEmpty()) return null
+        // Visits plus the gaps between back-to-back ones under 45 min (walking between buildings).
+        val windows = stays.map { it.startMs to it.endMs } +
+            stays.zipWithNext().filter { (a, b) -> b.startMs - a.endMs in 0..45 * 60_000L }.map { (a, b) -> a.endMs to b.startMs }
+        val pts = windows.flatMap { (s, e) -> db.points().between(s, e + 1) }
+            .filter { app.lifedata.core.Geo.distanceM(it.lat, it.lon, place.lat, place.lon) <= 800 }
+            .map { app.lifedata.core.TrackPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps, null) }
+        return app.lifedata.core.BoundarySuggest.border(pts)
+    }
+
+    /** A suggested zone: where you sit still longest during visits here, leaving out walks. Returns corners and share of time. */
+    suspend fun suggestZone(place: PlaceEntity, days: Int = 30): Pair<List<Pair<Double, Double>>, Double>? {
+        val since = System.currentTimeMillis() - days * 86_400_000L
+        val border = app.lifedata.core.Area.decode(place.area)
+        val still = db.visits().allNow().filter { it.placeId == place.id && it.endMs > since }.flatMap { v ->
+            val end = minOf(v.endMs, System.currentTimeMillis())
+            val pts = db.points().between(v.startMs, end + 1).map { app.lifedata.core.TrackPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps, null) }
+            val walks = app.lifedata.core.SiteBreakdown.of(pts, v.startMs, end, emptyList()).walks
+            pts.filter { p -> walks.none { p.timeMs in it.startMs..it.endMs } && (border == null || app.lifedata.core.Area.contains(border, p.lat, p.lon)) }
+        }
+        return app.lifedata.core.BoundarySuggest.zone(still)
+    }
+
     /** Adds, redraws or (with no corners) removes a named zone inside a place, e.g. "Desk". */
     suspend fun setPlaceZone(place: PlaceEntity, oldName: String?, name: String, corners: List<Pair<Double, Double>>) {
         val fresh = db.places().allNow().firstOrNull { it.id == place.id } ?: place
