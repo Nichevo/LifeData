@@ -46,7 +46,7 @@ import app.lifedata.ui.ScreenTitle
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
+fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Long) -> Unit = { _, _ -> }) {
     val day by vm.day.collectAsState()
     val visits by vm.dayVisits.collectAsState()
     val trips by vm.dayTrips.collectAsState()
@@ -114,12 +114,12 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit) {
                         }
                     }
                     is TripEntity -> Row(
-                        Modifier.fillMaxWidth().background(Color(0xFFFAFAF8)).padding(horizontal = 14.dp, vertical = 6.dp),
+                        Modifier.fillMaxWidth().background(Color(0xFFFAFAF8)).clickable { onTrip(item.startMs, item.endMs) }.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Box(Modifier.width(6.dp).height(20.dp).background(Color(0xFF1F9A8A), RoundedCornerShape(3.dp)))
                         Text("${item.mode.lowercase().replaceFirstChar { it.uppercase() }}, ${Fmt.distance(item.distanceM)}", Modifier.weight(1f), color = Color(0xFF4A4F55), fontSize = 13.sp)
-                        Text(Fmt.duration(item.endMs - item.startMs), color = Color(0xFF4A4F55), fontSize = 13.sp)
+                        Text(Fmt.duration(item.endMs - item.startMs) + "  ›", color = Color(0xFF4A4F55), fontSize = 13.sp)
                     }
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Line))

@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface PointDao {
+    @Query("UPDATE points SET demM = :dem WHERE id = :id") suspend fun setDem(id: Long, dem: Float)
     @Insert suspend fun insertAll(points: List<PointEntity>)
     @Query("SELECT * FROM points WHERE timeMs >= :from AND timeMs < :to ORDER BY timeMs")
     suspend fun between(from: Long, to: Long): List<PointEntity>
@@ -72,6 +73,7 @@ interface TripDao {
     fun between(from: Long, to: Long): Flow<List<TripEntity>>
     @Query("SELECT * FROM trips ORDER BY startMs") fun all(): Flow<List<TripEntity>>
     @Query("SELECT * FROM trips ORDER BY startMs") suspend fun allNow(): List<TripEntity>
+    @Query("SELECT * FROM trips WHERE startMs = :startMs LIMIT 1") fun starting(startMs: Long): Flow<TripEntity?>
     @Insert suspend fun insertAll(t: List<TripEntity>)
     @Query("DELETE FROM trips WHERE source = 'auto' AND endMs > :from AND startMs < :to")
     suspend fun deleteAutoBetween(from: Long, to: Long)

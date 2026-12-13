@@ -57,7 +57,12 @@ class TrackingService : LifecycleService() {
             lifecycleScope.launch(Dispatchers.IO) {
                 app.db.points().insertAll(locs.map {
                     PointEntity(timeMs = it.time, lat = it.latitude, lon = it.longitude, accuracyM = it.accuracy,
-                        speedMps = if (it.hasSpeed()) it.speed else null)
+                        speedMps = if (it.hasSpeed()) it.speed else null,
+                        altitudeM = when {
+                            android.os.Build.VERSION.SDK_INT >= 34 && it.hasMslAltitude() -> it.mslAltitudeMeters.toFloat()
+                            it.hasAltitude() -> it.altitude.toFloat()
+                            else -> null
+                        })
                 })
             }
             locs.forEach { recent.addLast(it) }

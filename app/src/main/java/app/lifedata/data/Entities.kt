@@ -14,6 +14,10 @@ data class PointEntity(
     val accuracyM: Float,
     val speedMps: Float?,
     val source: String = "phone", // phone | import
+    /** Height above sea level from the phone's GPS, when it gave one. */
+    val altitudeM: Float? = null,
+    /** Ground height looked up from a terrain model, kept so it's only fetched once. */
+    val demM: Float? = null,
 )
 
 @Entity(tableName = "categories")

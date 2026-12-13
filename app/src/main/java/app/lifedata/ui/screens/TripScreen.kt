@@ -1,0 +1,204 @@
+package app.lifedata.ui.screens
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.lifedata.LifeDataApp
+import app.lifedata.core.ChartPoint
+import app.lifedata.core.TrackPoint
+import app.lifedata.core.TripStats
+import app.lifedata.core.TripStatsResult
+import app.lifedata.processing.Elevation
+import app.lifedata.ui.Card
+import app.lifedata.ui.DayMap
+import app.lifedata.ui.Fmt
+import app.lifedata.ui.Ink
+import app.lifedata.ui.Line
+import app.lifedata.ui.MainViewModel
+import app.lifedata.ui.MapPin
+import app.lifedata.ui.Quiet
+import app.lifedata.ui.SectionLabel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+
+private val Teal = Color(0xFF1F9A8A)
+private val Earth = Color(0xFF8A6D3B)
+
+/** One trip in detail: the route, distance, time, speed or pace, climb, charts and km splits. */
+@Composable
+fun TripScreen(vm: MainViewModel, startMs: Long, endMs: Long, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val db = remember { (context.applicationContext as LifeDataApp).db }
+    val trip by remember(startMs) { db.trips().starting(startMs) }.collectAsState(initial = null)
+    var stats by remember { mutableStateOf<TripStatsResult?>(null) }
+    var elevationSource by remember { mutableStateOf("") }
+
+    LaunchedEffect(startMs, endMs) {
+        stats = withContext(Dispatchers.IO) {
+            val raw = db.points().between(startMs - 60_000, endMs + 60_000)
+            fun calc(pts: List<app.lifedata.data.PointEntity>) = TripStats.of(
+                pts.map { TrackPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps, (it.demM ?: it.altitudeM)?.toDouble()) }, startMs, endMs)
+            // Show what we have straight away, then add terrain heights when they arrive.
+            withContext(Dispatchers.Main) { stats = calc(raw); elevationSource = if (raw.any { it.altitudeM != null }) "GPS" else "" }
+            val filled = Elevation.fill(db, raw.filter { it.timeMs in startMs..endMs && it.accuracyM <= 50f })
+            val byId = filled.associateBy { it.id }
+            val merged = raw.map { byId[it.id] ?: it }
+            withContext(Dispatchers.Main) { if (merged.any { it.demM != null }) elevationSource = "terrain map" }
+            calc(merged)
+        }
+    }
+
+    val mode = (trip?.mode ?: "UNKNOWN").let { m -> app.lifedata.core.TravelMode.entries.firstOrNull { it.name == m } ?: app.lifedata.core.TravelMode.UNKNOWN }
+    val onFoot = mode == app.lifedata.core.TravelMode.WALKING || mode == app.lifedata.core.TravelMode.RUNNING
+    val s = stats
+    val dayFmt = DateTimeFormatter.ofPattern("EEEE d MMMM")
+
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+        item {
+            TextButton(onClick = onBack, modifier = Modifier.padding(top = 8.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null); Text(" Back") }
+            Text(modeName(mode) + (s?.let { ", " + Fmt.distance(it.distanceM) } ?: ""), color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text("${dayFmt.format(Instant.ofEpochMilli(startMs).atZone(vm.zone))} · ${Fmt.clock(startMs, vm.zone)} to ${Fmt.clock(endMs, vm.zone)}", color = Quiet, fontSize = 13.sp)
+            Spacer(Modifier.height(12.dp))
+            val route = s?.route.orEmpty()
+            DayMap(
+                route = route,
+                pins = listOfNotNull(route.firstOrNull()?.let { MapPin(it.first, it.second, 0xFF1E7B44) }, route.lastOrNull()?.let { MapPin(it.first, it.second, 0xFFB3261E, highlight = true) }),
+                modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(16.dp)),
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+        if (s == null) { item { Text("Working it out…", color = Quiet) }; return@LazyColumn }
+        item {
+            Card {
+                val cells = buildList {
+                    add("Distance" to Fmt.distance(s.distanceM))
+                    add("Time" to Fmt.duration(s.durationMs))
+                    add("Moving time" to Fmt.duration(s.movingMs))
+                    if (onFoot && s.paceMinPerKm != null) add("Pace" to "${TripStats.pace(s.paceMinPerKm!!)} /km")
+                    add("Average speed" to "%.1f km/h".format(s.movingSpeedKmh))
+                    add("Top speed" to "%.1f km/h".format(s.maxSpeedKmh))
+                    s.gainM?.let { add("Climb" to "↑ %.0f m  ↓ %.0f m".format(it, s.lossM ?: 0.0)) }
+                    if (s.minElevM != null && s.maxElevM != null) add("Height" to "%.0f–%.0f m".format(s.minElevM, s.maxElevM))
+                }
+                cells.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        pair.forEach { (k, v) ->
+                            Column(Modifier.weight(1f)) {
+                                Text(k, color = Quiet, fontSize = 12.sp)
+                                Text(v, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                if (s.distanceM < 50) Text("Not enough GPS points were saved for this trip to say much.", color = Quiet, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        if (s.elevation.size >= 2) item {
+            Card {
+                SectionLabel("Elevation")
+                LineChart(s.elevation, Earth, filled = true, unit = "m")
+                if (elevationSource.isNotEmpty()) Text("Heights from the $elevationSource", color = Quiet, fontSize = 11.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        if (s.speed.size >= 2) item {
+            Card {
+                SectionLabel(if (onFoot) "Speed (km/h)" else "Speed")
+                LineChart(s.speed, Teal, filled = false, unit = "km/h")
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        if (s.splits.isNotEmpty() && s.distanceM >= 1000) item {
+            Card {
+                SectionLabel("Splits")
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Text("km", Modifier.width(44.dp), color = Quiet, fontSize = 12.sp)
+                    Text(if (onFoot) "Pace" else "Speed", Modifier.weight(1f), color = Quiet, fontSize = 12.sp)
+                    Text("Height", Modifier.width(64.dp), color = Quiet, fontSize = 12.sp)
+                }
+                val best = s.splits.filter { it.partialKm >= 0.99 }.minOfOrNull { it.ms }
+                s.splits.forEach { sp ->
+                    val minPerKm = sp.ms / 60_000.0 / sp.partialKm
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (sp.partialKm < 0.99) "%.1f".format(sp.km - 1 + sp.partialKm) else "${sp.km}", Modifier.width(44.dp), color = Ink, fontSize = 14.sp)
+                        Text(
+                            if (onFoot) TripStats.pace(minPerKm) + " /km" else "%.1f km/h".format(60 / minPerKm),
+                            Modifier.weight(1f), color = Ink, fontSize = 14.sp,
+                            fontWeight = if (sp.ms == best) FontWeight.Bold else FontWeight.Normal,
+                        )
+                        Text((if (sp.elevChangeM >= 0) "+" else "−") + "%.0f m".format(abs(sp.elevChangeM)), Modifier.width(64.dp), color = Quiet, fontSize = 13.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/** A simple line (or filled area) chart against distance, with min and max labels. */
+@Composable
+private fun LineChart(points: List<ChartPoint>, color: Color, filled: Boolean, unit: String) {
+    val minV = points.minOf { it.value }; val maxV = points.maxOf { it.value }
+    val maxKm = points.maxOf { it.km }.coerceAtLeast(0.001)
+    val lo = if (filled) minV - (maxV - minV).coerceAtLeast(10.0) * 0.15 else 0.0
+    val hi = maxV + (maxV - lo).coerceAtLeast(1.0) * 0.08
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("max %.0f $unit".format(maxV), color = Quiet, fontSize = 11.sp)
+        Text("min %.0f $unit".format(minV), color = Quiet, fontSize = 11.sp)
+    }
+    Canvas(Modifier.fillMaxWidth().height(120.dp).padding(vertical = 4.dp)) {
+        fun x(km: Double) = (km / maxKm * size.width).toFloat()
+        fun y(v: Double) = (size.height - (v - lo) / (hi - lo) * size.height).toFloat()
+        val line = Path().apply { points.forEachIndexed { i, p -> if (i == 0) moveTo(x(p.km), y(p.value)) else lineTo(x(p.km), y(p.value)) } }
+        if (filled) {
+            val area = Path().apply { addPath(line); lineTo(x(points.last().km), size.height); lineTo(x(points.first().km), size.height); close() }
+            drawPath(area, color.copy(alpha = 0.18f))
+        }
+        drawPath(line, color, style = Stroke(width = 2.dp.toPx()))
+        drawLine(Line, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("0 km", color = Quiet, fontSize = 11.sp)
+        Text("%.1f km".format(maxKm), color = Quiet, fontSize = 11.sp)
+    }
+}

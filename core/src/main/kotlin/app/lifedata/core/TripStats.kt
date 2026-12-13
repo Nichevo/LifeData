@@ -1,0 +1,139 @@
+package app.lifedata.core
+
+import kotlin.math.abs
+import kotlin.math.max
+
+/** One recorded fix along a trip. [elevM] is metres above sea level when known. */
+data class TrackPoint(val timeMs: Long, val lat: Double, val lon: Double, val accuracyM: Float, val speedMps: Float?, val elevM: Double?)
+
+/** A point on a chart: distance along the trip (km) against a value. */
+data class ChartPoint(val km: Double, val value: Double)
+
+data class Split(val km: Int, val ms: Long, val elevChangeM: Double, val partialKm: Double = 1.0)
+
+data class TripStatsResult(
+    val distanceM: Double,
+    val durationMs: Long,
+    val movingMs: Long,
+    val avgSpeedKmh: Double,
+    val movingSpeedKmh: Double,
+    val maxSpeedKmh: Double,
+    /** Minutes per km while moving, for walks and runs. */
+    val paceMinPerKm: Double?,
+    val gainM: Double?,
+    val lossM: Double?,
+    val minElevM: Double?,
+    val maxElevM: Double?,
+    val elevation: List<ChartPoint>,
+    val speed: List<ChartPoint>,
+    val splits: List<Split>,
+    val route: List<Pair<Double, Double>>,
+)
+
+/**
+ * Works out distance, speed, pace, climb and km splits for one trip from its GPS fixes.
+ * Rough fixes are dropped, speed is smoothed over a short window, and climb counts only
+ * changes of 3 m or more so GPS noise doesn't add up to a mountain.
+ */
+object TripStats {
+    private const val MAX_ACCURACY_M = 50f
+    private const val MOVING_KMH = 1.0
+    private const val CLIMB_THRESHOLD_M = 3.0
+
+    fun of(raw: List<TrackPoint>, startMs: Long, endMs: Long): TripStatsResult {
+        val pts = raw.filter { it.timeMs in startMs..endMs && it.accuracyM <= MAX_ACCURACY_M }.sortedBy { it.timeMs }
+            .ifEmpty { raw.filter { it.timeMs in startMs..endMs }.sortedBy { it.timeMs } }
+        val duration = endMs - startMs
+        if (pts.size < 2) return TripStatsResult(0.0, duration, 0, 0.0, 0.0, 0.0, null, null, null, null, null, emptyList(), emptyList(), emptyList(), pts.map { it.lat to it.lon })
+
+        // Distance along the trip at each point.
+        val along = DoubleArray(pts.size)
+        for (i in 1 until pts.size) along[i] = along[i - 1] + Geo.distanceM(pts[i - 1].lat, pts[i - 1].lon, pts[i].lat, pts[i].lon)
+        val dist = along.last()
+
+        // Speed at each point: the phone's reading when it has one, else distance over time, smoothed.
+        val rawSpeed = DoubleArray(pts.size) { i ->
+            pts[i].speedMps?.toDouble()?.times(3.6) ?: if (i == 0) 0.0 else {
+                val dt = (pts[i].timeMs - pts[i - 1].timeMs) / 3_600_000.0
+                if (dt <= 0) 0.0 else (along[i] - along[i - 1]) / 1000 / dt
+            }
+        }
+        val speed = DoubleArray(pts.size) { i -> (max(0, i - 1)..minOf(pts.size - 1, i + 1)).map { rawSpeed[it] }.average() }
+
+        var moving = 0L
+        for (i in 1 until pts.size) {
+            val dt = pts[i].timeMs - pts[i - 1].timeMs
+            val segKmh = if (dt > 0) (along[i] - along[i - 1]) / 1000 / (dt / 3_600_000.0) else 0.0
+            if (segKmh >= MOVING_KMH && dt < 10 * 60_000L) moving += dt
+        }
+        val hours = duration / 3_600_000.0
+        val movingHours = moving / 3_600_000.0
+        val movingKmh = if (movingHours > 0) dist / 1000 / movingHours else 0.0
+
+        // Elevation, smoothed, with climb counted past a small threshold.
+        val elevIdx = pts.indices.filter { pts[it].elevM != null }
+        var gain: Double? = null; var loss: Double? = null
+        val smoothElev = DoubleArray(pts.size) { Double.NaN }
+        if (elevIdx.size >= 2) {
+            elevIdx.forEachIndexed { k, i ->
+                val win = elevIdx.subList(max(0, k - 2), minOf(elevIdx.size, k + 3))
+                smoothElev[i] = win.map { pts[it].elevM!! }.average()
+            }
+            var g = 0.0; var l = 0.0
+            var ref = smoothElev[elevIdx.first()]
+            elevIdx.forEach { i ->
+                val d = smoothElev[i] - ref
+                if (abs(d) >= CLIMB_THRESHOLD_M) { if (d > 0) g += d else l -= d; ref = smoothElev[i] }
+            }
+            gain = g; loss = l
+        }
+        val elevs = elevIdx.map { smoothElev[it] }
+
+        // Whole-km splits, plus the part km at the end.
+        val splits = ArrayList<Split>()
+        var kmStartIdx = 0
+        var nextKm = 1000.0
+        var lastT = pts[0].timeMs
+        for (i in 1 until pts.size) {
+            while (along[i] >= nextKm) {
+                val f = (nextKm - along[i - 1]) / (along[i] - along[i - 1]).coerceAtLeast(1e-9)
+                val t = pts[i - 1].timeMs + ((pts[i].timeMs - pts[i - 1].timeMs) * f).toLong()
+                splits += Split(splits.size + 1, t - lastT, elevDelta(smoothElev, kmStartIdx, i))
+                lastT = t
+                kmStartIdx = i
+                nextKm += 1000
+            }
+        }
+        val rest = (dist - (nextKm - 1000)) / 1000
+        if (rest >= 0.1) splits += Split(splits.size + 1, pts.last().timeMs - lastT, elevDelta(smoothElev, kmStartIdx, pts.size - 1), rest)
+
+        val walkingPace = if (movingKmh > 0.5) 60.0 / movingKmh else null
+        return TripStatsResult(
+            distanceM = dist,
+            durationMs = duration,
+            movingMs = moving,
+            avgSpeedKmh = if (hours > 0) dist / 1000 / hours else 0.0,
+            movingSpeedKmh = movingKmh,
+            maxSpeedKmh = speed.maxOrNull() ?: 0.0,
+            paceMinPerKm = walkingPace,
+            gainM = gain, lossM = loss,
+            minElevM = elevs.minOrNull(), maxElevM = elevs.maxOrNull(),
+            elevation = elevIdx.map { ChartPoint(along[it] / 1000, smoothElev[it]) },
+            speed = pts.indices.map { ChartPoint(along[it] / 1000, speed[it]) },
+            splits = splits,
+            route = pts.map { it.lat to it.lon },
+        )
+    }
+
+    private fun elevDelta(e: DoubleArray, from: Int, to: Int): Double {
+        val a = (from..to).firstOrNull { !e[it].isNaN() } ?: return 0.0
+        val b = (to downTo from).firstOrNull { !e[it].isNaN() } ?: return 0.0
+        return e[b] - e[a]
+    }
+
+    /** "5:42" from minutes per km. */
+    fun pace(minPerKm: Double): String {
+        val secs = (minPerKm * 60).toLong()
+        return "%d:%02d".format(secs / 60, secs % 60)
+    }
+}

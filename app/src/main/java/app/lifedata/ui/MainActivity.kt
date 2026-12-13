@@ -120,7 +120,13 @@ class MainActivity : FragmentActivity() {
                     NavHost(nav, startDestination = if (firstRun) "setup" else when (intent?.getStringExtra("open")) { "trends" -> "trends"; "timeline" -> "timeline"; else -> "today" }, modifier = Modifier.padding(pad)) {
                         composable("setup") { SetupScreen(onDone = { nav.navigate("today") { popUpTo("setup") { inclusive = true } } }) }
                         composable("today") { TodayScreen(vm, onCategory = { id -> nav.navigate("drill/DAY/${vm.day.value.toEpochDay()}/$id") }, onPlace = { nav.navigate("place/$it") }) }
-                        composable("timeline") { TimelineScreen(vm, onPlace = { nav.navigate("place/$it") }) }
+                        composable("timeline") { TimelineScreen(vm, onPlace = { nav.navigate("place/$it") }, onTrip = { s, e -> nav.navigate("trip/$s/$e") }) }
+                        composable(
+                            "trip/{start}/{end}",
+                            arguments = listOf(navArgument("start") { type = NavType.LongType }, navArgument("end") { type = NavType.LongType }),
+                        ) { e ->
+                            app.lifedata.ui.screens.TripScreen(vm, e.arguments!!.getLong("start"), e.arguments!!.getLong("end"), onBack = { nav.popBackStack() })
+                        }
                         composable("trends") { TrendsScreen(vm, onDrill = { p, d, id -> nav.navigate("drill/$p/$d/$id") }, onPlaces = { nav.navigate("places") }) }
                         composable("places") { app.lifedata.ui.screens.PlacesScreen(vm, onPlace = { nav.navigate("place/$it") }, onBack = { nav.popBackStack() }) }
                         composable("insights") { app.lifedata.ui.screens.InsightsScreen(vm) }
