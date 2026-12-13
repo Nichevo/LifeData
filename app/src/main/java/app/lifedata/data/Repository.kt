@@ -101,6 +101,10 @@ class Repository(val db: AppDatabase) {
         }
     }
 
+    /** You said how you really travelled; marked manual so re-processing keeps it. */
+    suspend fun setTripMode(trip: app.lifedata.data.TripEntity, mode: app.lifedata.core.TravelMode) =
+        db.trips().update(trip.copy(mode = mode.name, source = "manual"))
+
     /** Merge [from] into [into]: all its visits move over and [from] is removed. */
     suspend fun mergePlaces(from: PlaceEntity, into: PlaceEntity) {
         db.visits().movePlace(from.id, into.id)

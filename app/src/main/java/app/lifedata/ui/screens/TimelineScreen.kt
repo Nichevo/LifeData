@@ -79,7 +79,10 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
         }
         DayMap(
             // Only draw where you were moving: GPS wobbles while you sit still and would look like wandering.
-            route = points.filter { pt -> pt.accuracyM <= 100 && trips.any { pt.timeMs in it.startMs..it.endMs } }.map { it.lat to it.lon },
+            route = emptyList(),
+            routes = trips.map { t ->
+                points.filter { pt -> pt.accuracyM <= 100 && pt.timeMs in t.startMs..t.endMs }.map { it.lat to it.lon } to modeColor(modeOf(t.mode))
+            },
             pins = pins,
             modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp)),
         )
@@ -117,8 +120,8 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                         Modifier.fillMaxWidth().background(Color(0xFFFAFAF8)).clickable { onTrip(item.startMs, item.endMs) }.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Box(Modifier.width(6.dp).height(20.dp).background(Color(0xFF1F9A8A), RoundedCornerShape(3.dp)))
-                        Text("${item.mode.lowercase().replaceFirstChar { it.uppercase() }}, ${Fmt.distance(item.distanceM)}", Modifier.weight(1f), color = Color(0xFF4A4F55), fontSize = 13.sp)
+                        Box(Modifier.width(6.dp).height(20.dp).background(Fmt.color(modeColor(modeOf(item.mode))), RoundedCornerShape(3.dp)))
+                        Text("${modeName(modeOf(item.mode))}, ${Fmt.distance(item.distanceM)}${if (item.source == "manual") " ✓" else ""}", Modifier.weight(1f), color = Color(0xFF4A4F55), fontSize = 13.sp)
                         Text(Fmt.duration(item.endMs - item.startMs) + "  ›", color = Color(0xFF4A4F55), fontSize = 13.sp)
                     }
                 }

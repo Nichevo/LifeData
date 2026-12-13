@@ -55,6 +55,15 @@ fun modeName(m: TravelMode) = when (m) {
     TravelMode.FLYING -> "Flying"; TravelMode.BOAT -> "Boat"; TravelMode.STILL -> "Still"; TravelMode.UNKNOWN -> "Other travel"
 }
 
+/** Each way of travelling has its own colour on the timeline and maps. */
+fun modeColor(m: TravelMode): Long = when (m) {
+    TravelMode.WALKING -> 0xFF2E9E5B; TravelMode.RUNNING -> 0xFFE0662E; TravelMode.CYCLING -> 0xFF8E44AD
+    TravelMode.DRIVING -> 0xFF5B6B7F; TravelMode.BUS -> 0xFFC9A227; TravelMode.TRAIN -> 0xFFB03A48
+    TravelMode.FLYING -> 0xFF2D8FD5; TravelMode.BOAT -> 0xFF1F6FA8; TravelMode.STILL, TravelMode.UNKNOWN -> 0xFF1F9A8A
+}
+
+fun modeOf(name: String): TravelMode = TravelMode.entries.firstOrNull { it.name == name } ?: TravelMode.UNKNOWN
+
 /** Words for a goal, e.g. "Exercise: 3 visits" or "Driving: at most 100 km". */
 fun goalLabel(g: Goal, catName: String?): String {
     val what = if (g.kind == GoalKind.DISTANCE) g.mode?.let(::modeName) ?: "Any travel" else catName ?: "?"

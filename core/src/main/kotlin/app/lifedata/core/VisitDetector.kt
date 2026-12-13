@@ -171,4 +171,23 @@ object TravelModes {
             else -> TravelMode.UNKNOWN
         }
     }
+
+    /**
+     * Combines Android's activity label with what the speed says. The label wins unless the
+     * speed plainly disagrees: a 3 km/h "drive" is a walk, and a 40 km/h "walk" is a drive.
+     */
+    fun decide(activity: TravelMode?, distanceM: Double, durationMs: Long, points: List<GeoPoint>): TravelMode {
+        val bySpeed = guess(distanceM, durationMs, points)
+        if (activity == null || bySpeed == TravelMode.FLYING) return bySpeed
+        val avgKmh = if (durationMs > 0) distanceM / (durationMs / 3_600_000.0) / 1000 else 0.0
+        val topKmh = (points.mapNotNull { it.speedMps }.maxOrNull()?.toDouble() ?: 0.0) * 3.6
+        return when (activity) {
+            TravelMode.DRIVING, TravelMode.BUS, TravelMode.TRAIN ->
+                if (avgKmh < 7 && topKmh < 20) (if (avgKmh > 0.3) TravelMode.WALKING else bySpeed) else activity
+            TravelMode.WALKING, TravelMode.RUNNING ->
+                if (avgKmh > 20) bySpeed else if (activity == TravelMode.WALKING && avgKmh in 7.5..20.0 && topKmh < 25) TravelMode.RUNNING else activity
+            TravelMode.CYCLING -> if (avgKmh > 45) bySpeed else if (avgKmh < 4) TravelMode.WALKING else activity
+            else -> activity
+        }
+    }
 }

@@ -8,6 +8,7 @@ import app.lifedata.core.ImportResult
 import app.lifedata.core.KnownPlace
 import app.lifedata.core.PlaceMatcher
 import app.lifedata.core.TravelMode
+import app.lifedata.core.TravelModes
 import app.lifedata.core.TripSegment
 import app.lifedata.core.VisitDetector
 import app.lifedata.core.VisitSegment
@@ -45,6 +46,7 @@ class DayProcessor(private val db: AppDatabase, private val zone: ZoneId = ZoneI
         val locked = db.visits().betweenNow(firstStart, toMs).filter { it.locked }
         db.visits().deleteAutoBetween(firstStart, toMs)
         db.trips().deleteAutoBetween(firstStart, toMs)
+        val manualTrips = db.trips().betweenNow(firstStart, toMs)
 
         val places = db.places().allNow().toMutableList()
         val activities = db.activities().between(firstStart - pad, toMs)
@@ -58,8 +60,11 @@ class DayProcessor(private val db: AppDatabase, private val zone: ZoneId = ZoneI
                     visits += VisitEntity(startMs = s.startMs, endMs = s.endMs, placeId = place.id)
                 }
                 is TripSegment -> {
-                    val fromActivity = activities.lastOrNull { it.entering && it.timeMs <= s.startMs + 120_000 && it.type != "STILL" }
-                    val mode = fromActivity?.let { modeFor(it.type) }?.takeIf { s.mode != TravelMode.FLYING } ?: s.mode
+                    // Trips you corrected are kept as they are.
+                    if (manualTrips.any { it.startMs < s.endMs && it.endMs > s.startMs }) continue
+                    // Only an activity change near this trip counts; an old "in vehicle" from hours ago doesn't.
+                    val fromActivity = activities.lastOrNull { it.entering && it.timeMs in (s.startMs - 10 * 60_000)..(s.endMs) && it.type != "STILL" }
+                    val mode = TravelModes.decide(fromActivity?.let { modeFor(it.type) }, s.distanceM, s.endMs - s.startMs, s.points)
                     trips += TripEntity(startMs = s.startMs, endMs = s.endMs, distanceM = s.distanceM, mode = mode.name)
                 }
             }

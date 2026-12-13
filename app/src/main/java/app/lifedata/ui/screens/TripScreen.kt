@@ -2,6 +2,7 @@ package app.lifedata.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,7 +86,8 @@ fun TripScreen(vm: MainViewModel, startMs: Long, endMs: Long, onBack: () -> Unit
         }
     }
 
-    val mode = (trip?.mode ?: "UNKNOWN").let { m -> app.lifedata.core.TravelMode.entries.firstOrNull { it.name == m } ?: app.lifedata.core.TravelMode.UNKNOWN }
+    val mode = modeOf(trip?.mode ?: "UNKNOWN")
+    var choosing by remember { mutableStateOf(false) }
     val onFoot = mode == app.lifedata.core.TravelMode.WALKING || mode == app.lifedata.core.TravelMode.RUNNING
     val s = stats
     val dayFmt = DateTimeFormatter.ofPattern("EEEE d MMMM")
@@ -97,8 +99,15 @@ fun TripScreen(vm: MainViewModel, startMs: Long, endMs: Long, onBack: () -> Unit
             Text("${dayFmt.format(Instant.ofEpochMilli(startMs).atZone(vm.zone))} · ${Fmt.clock(startMs, vm.zone)} to ${Fmt.clock(endMs, vm.zone)}", color = Quiet, fontSize = 13.sp)
             Spacer(Modifier.height(12.dp))
             val route = s?.route.orEmpty()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(10.dp).height(10.dp).background(Fmt.color(modeColor(mode)), RoundedCornerShape(3.dp)))
+                Text("  ${modeName(mode)}${if (trip?.source == "manual") " (set by you)" else ""}", color = Ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                androidx.compose.material3.OutlinedButton(onClick = { choosing = true }, enabled = trip != null) { Text("Wrong? Change") }
+            }
+            Spacer(Modifier.height(8.dp))
             DayMap(
-                route = route,
+                route = emptyList(),
+                routes = listOf(route to modeColor(mode)),
                 pins = listOfNotNull(route.firstOrNull()?.let { MapPin(it.first, it.second, 0xFF1E7B44) }, route.lastOrNull()?.let { MapPin(it.first, it.second, 0xFFB3261E, highlight = true) }),
                 modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(16.dp)),
             )
@@ -173,6 +182,36 @@ fun TripScreen(vm: MainViewModel, startMs: Long, endMs: Long, onBack: () -> Unit
             Spacer(Modifier.height(24.dp))
         }
     }
+    if (choosing) trip?.let { t ->
+        ModePicker(mode, onPick = { m -> vm.io { vm.repo.setTripMode(t, m) }; choosing = false }, onDismiss = { choosing = false })
+    }
+}
+
+@Composable
+private fun ModePicker(current: app.lifedata.core.TravelMode, onPick: (app.lifedata.core.TravelMode) -> Unit, onDismiss: () -> Unit) {
+    val options = listOf(
+        app.lifedata.core.TravelMode.WALKING, app.lifedata.core.TravelMode.RUNNING, app.lifedata.core.TravelMode.CYCLING,
+        app.lifedata.core.TravelMode.DRIVING, app.lifedata.core.TravelMode.BUS, app.lifedata.core.TravelMode.TRAIN,
+        app.lifedata.core.TravelMode.BOAT, app.lifedata.core.TravelMode.FLYING,
+    )
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("How did you travel?") },
+        text = {
+            Column {
+                options.forEach { m ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onPick(m) }.padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.width(12.dp).height(12.dp).background(Fmt.color(modeColor(m)), RoundedCornerShape(3.dp)))
+                        Text("  " + modeName(m), color = Ink, fontSize = 16.sp, fontWeight = if (m == current) FontWeight.Bold else FontWeight.Normal)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** A simple line (or filled area) chart against distance, with min and max labels. */

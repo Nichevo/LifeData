@@ -39,6 +39,8 @@ fun DayMap(
     modifier: Modifier = Modifier,
     interactive: Boolean = true,
     area: List<Pair<Double, Double>>? = null,
+    /** Several routes, each with its own colour (e.g. one per trip, coloured by how you travelled). */
+    routes: List<Pair<List<Pair<Double, Double>>, Long>> = emptyList(),
     /** When set, taps on the map are passed back (used to draw a place's border). */
     onTap: ((Double, Double) -> Unit)? = null,
 ) {
@@ -76,13 +78,13 @@ fun DayMap(
             // While drawing, keep the view where you put it instead of re-zooming on every tap.
             val fit = onTap == null || !fitted[0]
             val style = map.style
-            if (style != null && style.isFullyLoaded) { draw(map, style, route, pins, area, fit); fitted[0] = true }
-            else map.setStyle(Style.Builder().fromUri(STYLE_URL)) { s -> draw(map, s, route, pins, area, fit); fitted[0] = true }
+            if (style != null && style.isFullyLoaded) { draw(map, style, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit); fitted[0] = true }
+            else map.setStyle(Style.Builder().fromUri(STYLE_URL)) { s -> draw(map, s, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit); fitted[0] = true }
         }
     })
 }
 
-private fun draw(map: MapLibreMap, style: Style, route: List<Pair<Double, Double>>, pins: List<MapPin>, area: List<Pair<Double, Double>>?, fit: Boolean) {
+private fun draw(map: MapLibreMap, style: Style, lines: List<Pair<List<Pair<Double, Double>>, Long>>, pins: List<MapPin>, area: List<Pair<Double, Double>>?, fit: Boolean) {
     val ring = area.orEmpty().let { if (it.size >= 3) it + it.first() else it }
     val areaJson = when {
         ring.size >= 4 -> """{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[${ring.joinToString(",") { "[${it.second},${it.first}]" }}]]},"properties":{}}]}"""
@@ -94,20 +96,22 @@ private fun draw(map: MapLibreMap, style: Style, route: List<Pair<Double, Double
         style.addLayer(FillLayer("area-fill", "area").withProperties(PropertyFactory.fillColor("#E07A2E"), PropertyFactory.fillOpacity(0.18f)))
         style.addLayer(LineLayer("area-line", "area").withProperties(PropertyFactory.lineColor("#E07A2E"), PropertyFactory.lineWidth(3f)))
     }
-    val line = if (route.size >= 2) {
-        """{"type":"Feature","geometry":{"type":"LineString","coordinates":[${route.joinToString(",") { "[${it.second},${it.first}]" }}]},"properties":{}}"""
-    } else null
+    val route = lines.flatMap { it.first }
+    val line = lines.filter { it.first.size >= 2 }.joinToString(",") { (pts, color) ->
+        val hex = String.format("#%06X", color and 0xFFFFFF)
+        """{"type":"Feature","geometry":{"type":"LineString","coordinates":[${pts.joinToString(",") { "[${it.second},${it.first}]" }}]},"properties":{"c":"$hex"}}"""
+    }
     val points = pins.joinToString(",") { p ->
         val hex = String.format("#%06X", p.colorArgb and 0xFFFFFF)
         """{"type":"Feature","geometry":{"type":"Point","coordinates":[${p.lon},${p.lat}]},"properties":{"c":"$hex","h":${p.highlight}}}"""
     }
-    val routeJson = """{"type":"FeatureCollection","features":[${line ?: ""}]}"""
+    val routeJson = """{"type":"FeatureCollection","features":[$line]}"""
     val pinJson = """{"type":"FeatureCollection","features":[$points]}"""
 
     (style.getSourceAs<GeoJsonSource>("route"))?.setGeoJson(routeJson) ?: run {
         style.addSource(GeoJsonSource("route", routeJson))
         style.addLayer(LineLayer("route-line", "route").withProperties(
-            PropertyFactory.lineColor("#1F9A8A"), PropertyFactory.lineWidth(4f), PropertyFactory.lineOpacity(0.85f),
+            PropertyFactory.lineColor(Expression.get("c")), PropertyFactory.lineWidth(4f), PropertyFactory.lineOpacity(0.85f),
         ))
     }
     (style.getSourceAs<GeoJsonSource>("pins"))?.setGeoJson(pinJson) ?: run {
