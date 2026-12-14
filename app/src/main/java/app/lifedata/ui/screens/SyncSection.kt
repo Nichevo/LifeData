@@ -87,7 +87,7 @@ fun SyncSection(vm: MainViewModel, refreshKey: Int) {
                 Modifier.padding(horizontal = 14.dp), color = Quiet, fontSize = 12.5.sp) }
             androidx.compose.material3.OutlinedTextField(
                 folder, { folder = it }, singleLine = true,
-                label = { Text("Folder (blank = /MileageLog or /LifeData/MileageLog)") },
+                label = { Text("Folder (blank = /mileage, /MileageLog or /LifeData/MileageLog)") },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
             )
             OutlinedButton(onClick = {

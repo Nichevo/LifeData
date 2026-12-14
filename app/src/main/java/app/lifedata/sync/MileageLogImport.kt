@@ -88,7 +88,7 @@ class MileageLogImport(private val context: Context) {
     }
 
     private fun candidates() = listOfNotNull(prefs.mileageFolder?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() }?.let { if (it.startsWith("/")) it else "/$it" })
-        .ifEmpty { listOf("/MileageLog", "/LifeData/MileageLog") }
+        .ifEmpty { listOf("/mileage", "/MileageLog", "/LifeData/MileageLog") }
 
     private fun findFolder(c: DbxClientV2): String? = candidates().firstOrNull { f ->
         runCatching { c.files().getMetadata("$f/manifest.json") }.isSuccess
