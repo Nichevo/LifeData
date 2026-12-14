@@ -16,6 +16,7 @@ import app.lifedata.data.TripEntity
 import com.dropbox.core.v2.DbxClientV2
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Brings in car trips that the mileage app writes to Dropbox. Read-only: nothing in that
@@ -26,7 +27,11 @@ class MileageLogImport(private val context: Context) {
     private val prefs = SyncPrefs(context)
     private val app get() = context.applicationContext as LifeDataApp
 
-    suspend fun run(): String {
+    /** Only one import at a time: opening the app, the hourly check and a sync can all start one. */
+    suspend fun run(): String = lock.withLock { runLocked() }
+
+    private suspend fun runLocked(): String {
+        removeDuplicates()
         val dropbox = DropboxSync(context)
         if (!dropbox.isConfigured || !dropbox.isConnected) return "Connect Dropbox first."
         val c = dropbox.client()
@@ -62,6 +67,20 @@ class MileageLogImport(private val context: Context) {
         )
         val total = manifest.trips.size
         return done(if (parts.isEmpty()) "Up to date: $total car trips from $folder." else parts.joinToString(", ") + ". $total car trips from $folder.")
+    }
+
+    /**
+     * Earlier builds could import the same trip more than once when two checks ran together.
+     * Keep one copy of each, and re-read it so its route is stored exactly once.
+     */
+    private suspend fun removeDuplicates() {
+        val db = app.db
+        db.trips().fromSource(SOURCE).filter { it.externalId != null }.groupBy { it.externalId!! }.values.filter { it.size > 1 }.forEach { copies ->
+            val keep = copies.minByOrNull { it.id }!!
+            copies.filter { it.id != keep.id }.forEach { db.trips().delete(it.id) }
+            db.points().deleteSourceBetween(SOURCE, copies.minOf { it.startMs }, copies.maxOf { it.endMs })
+            db.trips().update(keep.copy(revision = ""))
+        }
     }
 
     private suspend fun upsert(t: MileageLog.Trip, details: String, old: TripEntity?) {
@@ -108,6 +127,7 @@ class MileageLogImport(private val context: Context) {
 
     companion object {
         const val SOURCE = "mileagelog"
+        private val lock = kotlinx.coroutines.sync.Mutex()
     }
 }
 
