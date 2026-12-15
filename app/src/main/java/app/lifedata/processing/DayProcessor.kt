@@ -18,6 +18,7 @@ import app.lifedata.data.PointEntity
 import app.lifedata.data.TripEntity
 import app.lifedata.data.VisitEntity
 import java.time.Instant
+import kotlinx.coroutines.sync.withLock
 import java.time.ZoneId
 
 /**
@@ -25,9 +26,34 @@ import java.time.ZoneId
  * trips for that window. Visits the user edited are locked and left alone.
  */
 class DayProcessor(private val db: AppDatabase, private val zone: ZoneId = ZoneId.systemDefault()) {
+    companion object { private val lock = kotlinx.coroutines.sync.Mutex() }
     private val detector = VisitDetector()
 
-    suspend fun processWindow(fromMs: Long, toMs: Long) {
+    /**
+     * Arriving, the 10-minute refresh, opening the app and a manual re-check can all ask for
+     * processing at once. Run one at a time, or two runs each delete and re-add the same day
+     * and leave every visit and trip twice.
+     */
+    suspend fun processWindow(fromMs: Long, toMs: Long) = lock.withLock {
+        processLocked(fromMs, toMs)
+        removeDuplicates(fromMs - 2 * 86_400_000L, toMs)
+    }
+
+    /** Clears copies left by overlapping runs in earlier builds: same times and place, keep one. */
+    private suspend fun removeDuplicates(fromMs: Long, toMs: Long) {
+        db.visits().betweenNow(fromMs, toMs).groupBy { Triple(it.startMs, it.endMs, it.placeId) }.values
+            .filter { it.size > 1 }.forEach { copies ->
+                val keep = copies.firstOrNull { it.locked || it.note != null || it.categoryOverrideId != null } ?: copies.minBy { it.id }
+                copies.filter { it.id != keep.id }.forEach { db.visits().delete(it.id) }
+            }
+        db.trips().betweenNow(fromMs, toMs).groupBy { Triple(it.startMs, it.endMs, it.externalId) }.values
+            .filter { it.size > 1 }.forEach { copies ->
+                val keep = copies.firstOrNull { it.source != "auto" } ?: copies.minBy { it.id }
+                copies.filter { it.id != keep.id }.forEach { db.trips().delete(it.id) }
+            }
+    }
+
+    private suspend fun processLocked(fromMs: Long, toMs: Long) {
         // Start a little earlier so a visit that began before the window is seen whole.
         val pad = 6 * 3_600_000L
         // Also reach back to the start of an automatic visit still open at that point, so a
