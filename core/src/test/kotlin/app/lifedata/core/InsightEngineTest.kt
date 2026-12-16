@@ -68,9 +68,10 @@ class InsightEngineTest {
 
     @Test
     fun `routine starts filling in after a few days`() {
-        // Only Mon 7 to Wed 9 Dec recorded.
-        val r = engine(life(LocalDate.of(2026, 12, 7), LocalDate.of(2026, 12, 9)), LocalDate.of(2026, 12, 9)).routine()
-        assertEquals(3, r.daysOfData)
+        // Mon 7 to Wed 9 Dec recorded, plus one stray old visit a month earlier (e.g. an import).
+        val stray = TimeEntry(at(LocalDate.of(2026, 11, 2), 10), at(LocalDate.of(2026, 11, 2), 11), 3, CAFE)
+        val r = engine(life(LocalDate.of(2026, 12, 7), LocalDate.of(2026, 12, 9)) + stray, LocalDate.of(2026, 12, 9)).routine()
+        assertEquals(4, r.daysOfData)
         assertEquals(2L, r.grid[0][10]) // Monday 10am: work, from a single Monday
         assertEquals(null, r.grid[4][10]) // no Friday seen yet
         assertNotNull(r.usual.arriveWork)

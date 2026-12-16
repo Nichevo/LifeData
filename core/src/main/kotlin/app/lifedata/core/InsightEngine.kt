@@ -189,9 +189,10 @@ class InsightEngine(
         val all = (visits + trips).filter { it.endMs > from }
         // Only count days we actually have data for, so the routine starts filling in from day one
         // instead of waiting for weeks of history.
-        val firstDay = maxOf(date(from), (visits + trips).minOfOrNull { it.startMs }?.let { date(it) } ?: today)
-        val observed = generateSequence(firstDay) { it.plusDays(1) }.takeWhile { !it.isAfter(today) }.toList()
-        val seenPerWeekday = IntArray(7).also { a -> observed.forEach { a[it.dayOfWeek.value - 1]++ } }
+        // Days that actually have something recorded (not just days since the first record).
+        val observed = (visits + trips).filter { it.endMs > from }.flatMap { e ->
+            generateSequence(date(maxOf(e.startMs, from))) { it.plusDays(1) }.takeWhile { !it.isAfter(date(e.endMs - 1)) && !it.isAfter(today) }.toList()
+        }.distinct()
         // Time per (weekday, hour, top category).
         val tally = HashMap<Triple<Int, Int, Long>, Long>()
         for (e in all) {
@@ -207,9 +208,11 @@ class InsightEngine(
             }
         }
         val grid = (0..6).map { d -> (0..23).map { h ->
-            // A cell shows once a category has filled at least a third of that hour on average.
-            tally.filterKeys { it.first == d && it.second == h }.maxByOrNull { it.value }
-                ?.takeIf { seenPerWeekday[d] > 0 && it.value >= seenPerWeekday[d] * 20 * 60_000L }?.key?.third
+            // Judge each hour only on the time actually recorded in it, so gaps in the data (days the
+            // app wasn't running) don't hide a pattern: show the category that fills most of it.
+            val cell = tally.filterKeys { it.first == d && it.second == h }
+            val covered = cell.values.sum()
+            cell.maxByOrNull { it.value }?.takeIf { covered >= 20 * 60_000L && it.value * 2 >= covered }?.key?.third
         } }
 
         val recent = visits.filter { it.startMs >= from }
@@ -243,7 +246,7 @@ class InsightEngine(
             Commute(commutes.map { it.endMs - it.startMs }.average().toLong(), byWd, saves, commutes.size)
         } else null
 
-        val days = (1..weeks * 7).map { today.minusDays(it.toLong()) }.filter { !it.isBefore(firstDay) }.ifEmpty { listOf(today) }
+        val days = (1..weeks * 7).map { today.minusDays(it.toLong()) }.filter { it in observed }.ifEmpty { listOf(today) }
         val (we, wd) = days.partition { it.dayOfWeek.value >= 6 }
         fun avgAway(ds: List<LocalDate>) = if (ds.isEmpty()) 0L else ds.map { awayMs(start(it), minOf(now, start(it.plusDays(1)))) }.average().toLong()
         val placesWe = we.map { d -> visits.filter { date(it.startMs) == d }.map { it.placeId }.distinct().size }.average()
