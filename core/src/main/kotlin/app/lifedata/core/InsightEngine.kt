@@ -32,6 +32,8 @@ data class Routine(
     /** [weekday 0..6][hour 0..23] -> top-level category most often there, or null. */
     val grid: List<List<Long?>>,
     val usual: UsualTimes, val commute: Commute?, val split: WeekSplit, val weeks: Int,
+    /** How many days of data this is based on; the routine fills in as this grows. */
+    val daysOfData: Int = weeks * 7,
 )
 data class YearReview(
     val year: Int, val places: Int, val newPlaces: Int, val towns: Int,
@@ -185,6 +187,11 @@ class InsightEngine(
         val today = date(now)
         val from = start(today.minusWeeks(weeks.toLong()))
         val all = (visits + trips).filter { it.endMs > from }
+        // Only count days we actually have data for, so the routine starts filling in from day one
+        // instead of waiting for weeks of history.
+        val firstDay = maxOf(date(from), (visits + trips).minOfOrNull { it.startMs }?.let { date(it) } ?: today)
+        val observed = generateSequence(firstDay) { it.plusDays(1) }.takeWhile { !it.isAfter(today) }.toList()
+        val seenPerWeekday = IntArray(7).also { a -> observed.forEach { a[it.dayOfWeek.value - 1]++ } }
         // Time per (weekday, hour, top category).
         val tally = HashMap<Triple<Int, Int, Long>, Long>()
         for (e in all) {
@@ -200,7 +207,9 @@ class InsightEngine(
             }
         }
         val grid = (0..6).map { d -> (0..23).map { h ->
-            tally.filterKeys { it.first == d && it.second == h }.maxByOrNull { it.value }?.takeIf { it.value >= weeks * 10 * 60_000L }?.key?.third
+            // A cell shows once a category has filled at least a third of that hour on average.
+            tally.filterKeys { it.first == d && it.second == h }.maxByOrNull { it.value }
+                ?.takeIf { seenPerWeekday[d] > 0 && it.value >= seenPerWeekday[d] * 20 * 60_000L }?.key?.third
         } }
 
         val recent = visits.filter { it.startMs >= from }
@@ -225,7 +234,7 @@ class InsightEngine(
             val after = recent.firstOrNull { it.startMs >= t.endMs - 60_000 }
             if (before != null && after != null && isHome(before) && isWork(after) && t.startMs - before.endMs < 30 * 60_000L) t else null
         }
-        val commute = if (commutes.size >= 3) {
+        val commute = if (commutes.isNotEmpty()) {
             val byWd = commutes.groupBy { zdt(it.startMs).dayOfWeek }.mapValues { (_, v) -> v.map { it.endMs - it.startMs }.average().toLong() }
             val medStart = commutes.map { zdt(it.startMs).toLocalTime().toSecondOfDay() }.sorted().let { it[it.size / 2] }
             val early = commutes.filter { zdt(it.startMs).toLocalTime().toSecondOfDay() <= medStart - 10 * 60 }
@@ -234,11 +243,11 @@ class InsightEngine(
             Commute(commutes.map { it.endMs - it.startMs }.average().toLong(), byWd, saves, commutes.size)
         } else null
 
-        val days = (1..weeks * 7).map { today.minusDays(it.toLong()) }
+        val days = (1..weeks * 7).map { today.minusDays(it.toLong()) }.filter { !it.isBefore(firstDay) }.ifEmpty { listOf(today) }
         val (we, wd) = days.partition { it.dayOfWeek.value >= 6 }
-        fun avgAway(ds: List<LocalDate>) = ds.map { awayMs(start(it), start(it.plusDays(1))) }.average().toLong()
+        fun avgAway(ds: List<LocalDate>) = if (ds.isEmpty()) 0L else ds.map { awayMs(start(it), minOf(now, start(it.plusDays(1)))) }.average().toLong()
         val placesWe = we.map { d -> visits.filter { date(it.startMs) == d }.map { it.placeId }.distinct().size }.average()
-        return Routine(grid, usual, commute, WeekSplit(avgAway(wd), avgAway(we), if (placesWe.isNaN()) 0.0 else placesWe), weeks)
+        return Routine(grid, usual, commute, WeekSplit(avgAway(wd), avgAway(we), if (placesWe.isNaN()) 0.0 else placesWe), weeks, observed.size)
     }
 
     // ---- Year in review -------------------------------------------------------------------------

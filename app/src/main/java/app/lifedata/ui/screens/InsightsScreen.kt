@@ -216,9 +216,12 @@ private fun RoutineView(vm: MainViewModel, e: InsightEngine) {
     val r by produceState<Routine?>(null, e) { value = withContext(Dispatchers.Default) { e.routine() } }
     val routine = r ?: return Text("Working it out…", Modifier.padding(vertical = 20.dp), color = Quiet)
 
-    SectionLabel("A typical week (last ${routine.weeks} weeks)")
+    val learning = routine.daysOfData < routine.weeks * 7
+    SectionLabel(if (learning) "A typical week (from ${routine.daysOfData} ${if (routine.daysOfData == 1) "day" else "days"} so far)" else "A typical week (last ${routine.weeks} weeks)")
     Card {
         Column(Modifier.padding(14.dp)) {
+            if (learning) Text("Still learning: this fills in as LifeData sees more of your weeks, and gets steadier each week. Days not seen yet stay blank.",
+                color = Quiet, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
             Row { Spacer(Modifier.width(34.dp)); "MTWTFSS".forEach { Text(it.toString(), Modifier.weight(1f), color = Quiet, fontSize = 11.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center) } }
             (5..23).forEach { h ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -247,7 +250,7 @@ private fun RoutineView(vm: MainViewModel, e: InsightEngine) {
     routine.commute?.let { c ->
         SectionLabel("Commute, home to work")
         Card {
-            Line("Average", Fmt.duration(c.avgMs) + " (${c.trips} trips)")
+            Line("Average", Fmt.duration(c.avgMs) + " (${c.trips} ${if (c.trips == 1) "trip" else "trips"} so far)")
             c.byWeekday.minByOrNull { it.value }?.let { Line("Fastest day", "${it.key.getDisplayName(TextStyle.SHORT, Locale.getDefault())}, ${Fmt.duration(it.value)}", Up) }
             c.byWeekday.maxByOrNull { it.value }?.let { Line("Slowest day", "${it.key.getDisplayName(TextStyle.SHORT, Locale.getDefault())}, ${Fmt.duration(it.value)}", Down) }
             c.earlySavesMs?.let { Line("Leaving 10+ min earlier saves", "about ${Fmt.duration(it)}", Up) }
