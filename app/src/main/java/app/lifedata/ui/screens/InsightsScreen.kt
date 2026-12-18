@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -89,7 +90,7 @@ fun InsightsScreen(vm: MainViewModel) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         ScreenTitle("Insights", "From your own places and time, worked out on this phone")
-        val tabs = listOf("Feed", "Routine", "Year", "Ask")
+        val tabs = listOf("Feed", "Routine", "Map", "Year", "Ask")
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             tabs.forEachIndexed { i, l -> SegmentedButton(selected = tab == i, onClick = { tab = i }, shape = SegmentedButtonDefaults.itemShape(i, tabs.size)) { Text(l) } }
         }
@@ -98,7 +99,8 @@ fun InsightsScreen(vm: MainViewModel) {
         else when (tab) {
             0 -> Feed(vm, e)
             1 -> RoutineView(vm, e)
-            2 -> YearView(e)
+            2 -> HeatView(vm, entries, places)
+            3 -> YearView(e)
             else -> AskView(e)
         }
         Spacer(Modifier.height(28.dp))
@@ -261,6 +263,64 @@ private fun RoutineView(vm: MainViewModel, e: InsightEngine) {
         Line("Time out of home, weekday", Fmt.duration(routine.split.weekdayAwayMs))
         Line("Time out of home, weekend day", Fmt.duration(routine.split.weekendAwayMs))
         Line("Places per weekend day", "%.1f".format(routine.split.placesPerWeekendDay))
+    }
+}
+
+// ---- Map (heatmap) ----------------------------------------------------------------------------
+
+/** Colour by rank: pale yellow for places you pass through, deep red for where you spend most time. */
+private fun heatColor(rank: Double): Long = when {
+    rank < 0.3 -> 0xFFFFE08A
+    rank < 0.55 -> 0xFFFDB04B
+    rank < 0.75 -> 0xFFF46D43
+    rank < 0.92 -> 0xFFD73027
+    else -> 0xFFA50026
+}
+
+@Composable
+private fun HeatView(vm: MainViewModel, entries: List<app.lifedata.core.TimeEntry>, places: List<app.lifedata.data.PlaceEntity>) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val periods = listOf("Week" to 7, "Month" to 31, "Year" to 365, "All time" to 36500)
+    val sizes = listOf("Fine, ~75 m" to 75.0, "Street, 300 m" to 300.0, "Suburb, 1.5 km" to 1500.0)
+    var period by rememberSaveable { mutableIntStateOf(1) }
+    var size by rememberSaveable { mutableIntStateOf(0) }
+    val cells by produceState<List<app.lifedata.core.HexCell>?>(null, entries, places, period, size) {
+        value = null
+        value = withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val from = now - periods[period].second * 86_400_000L
+            val byId = places.associateBy { it.id }
+            // Stays count at the place; travel is spread along the recorded route.
+            val stays = entries.filter { it.placeId != null && it.endMs > from }.mapNotNull { e ->
+                byId[e.placeId]?.let { p -> app.lifedata.core.Dwell(p.lat, p.lon, minOf(e.endMs, now) - maxOf(e.startMs, from)) }
+            }
+            val trips = entries.filter { it.placeId == null && it.endMs > from }
+            val db = (context.applicationContext as app.lifedata.LifeDataApp).db
+            val moving = trips.flatMap { t ->
+                app.lifedata.core.HexBin.alongRoute(db.points().between(t.startMs, t.endMs + 1).filter { it.accuracyM <= 50f }.map { it.timeMs to (it.lat to it.lon) })
+            }
+            app.lifedata.core.HexBin.bin(stays + moving, sizes[size].second)
+        }
+    }
+    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        periods.forEachIndexed { i, (l, _) -> FilterChip(selected = period == i, onClick = { period = i }, label = { Text(l) }) }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        sizes.forEachIndexed { i, (l, _) -> FilterChip(selected = size == i, onClick = { size = i }, label = { Text(l, fontSize = 12.sp) }) }
+    }
+    val list = cells
+    Box(Modifier.fillMaxWidth().height(480.dp).padding(top = 6.dp).clip(RoundedCornerShape(16.dp))) {
+        app.lifedata.ui.DayMap(route = emptyList(), pins = emptyList(), modifier = Modifier.fillMaxSize(),
+            hexes = list.orEmpty().map { it.corners to heatColor(it.rank) })
+        if (list == null) Text("Working it out…", Modifier.align(Alignment.Center).background(Color.White, RoundedCornerShape(8.dp)).padding(8.dp), color = Quiet)
+    }
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Less time ", color = Quiet, fontSize = 11.sp)
+        listOf(0.1, 0.4, 0.65, 0.85, 1.0).forEach { Box(Modifier.width(26.dp).height(10.dp).background(Fmt.color(heatColor(it)).copy(alpha = 0.6f))) }
+        Text(" more time", color = Quiet, fontSize = 11.sp)
+    }
+    list?.let { l ->
+        Para("${l.size} spots. Colours are by rank, so a place you visit now and then still shows even next to home. Fine hexes are about the size of a phone's GPS accuracy.")
     }
 }
 

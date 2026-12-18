@@ -49,6 +49,8 @@ fun DayMap(
     onTap: ((Double, Double) -> Unit)? = null,
     photos: List<MapPhoto> = emptyList(),
     onPhotoTap: ((Int) -> Unit)? = null,
+    /** Heatmap hexagons: corners and a fill colour each. Drawn see-through so the map shows. */
+    hexes: List<Pair<List<Pair<Double, Double>>, Long>> = emptyList(),
 ) {
     val tapHolder = remember { arrayOfNulls<((Double, Double) -> Unit)>(1) }
     tapHolder[0] = onTap
@@ -94,13 +96,22 @@ fun DayMap(
             // While drawing, keep the view where you put it instead of re-zooming on every tap.
             val fit = onTap == null || !fitted[0]
             val style = map.style
-            if (style != null && style.isFullyLoaded) { draw(map, style, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit, photos); fitted[0] = true }
-            else map.setStyle(Style.Builder().fromUri(STYLE_URL)) { s -> draw(map, s, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit, photos); fitted[0] = true }
+            if (style != null && style.isFullyLoaded) { draw(map, style, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit, photos, hexes); fitted[0] = true }
+            else map.setStyle(Style.Builder().fromUri(STYLE_URL)) { s -> draw(map, s, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit, photos, hexes); fitted[0] = true }
         }
     })
 }
 
-private fun draw(map: MapLibreMap, style: Style, lines: List<Pair<List<Pair<Double, Double>>, Long>>, pins: List<MapPin>, area: List<Pair<Double, Double>>?, fit: Boolean, photos: List<MapPhoto> = emptyList()) {
+private fun draw(map: MapLibreMap, style: Style, lines: List<Pair<List<Pair<Double, Double>>, Long>>, pins: List<MapPin>, area: List<Pair<Double, Double>>?, fit: Boolean, photos: List<MapPhoto> = emptyList(), hexes: List<Pair<List<Pair<Double, Double>>, Long>> = emptyList()) {
+    val hexJson = """{"type":"FeatureCollection","features":[${hexes.joinToString(",") { (corners, color) ->
+        val ring = (corners + corners.first()).joinToString(",") { "[${it.second},${it.first}]" }
+        """{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[$ring]]},"properties":{"c":"${String.format("#%06X", color and 0xFFFFFF)}"}}"""
+    }}]}"""
+    (style.getSourceAs<GeoJsonSource>("hex"))?.setGeoJson(hexJson) ?: run {
+        style.addSource(GeoJsonSource("hex", hexJson))
+        style.addLayer(FillLayer("hex-fill", "hex").withProperties(PropertyFactory.fillColor(Expression.get("c")), PropertyFactory.fillOpacity(0.5f)))
+        style.addLayer(LineLayer("hex-line", "hex").withProperties(PropertyFactory.lineColor(Expression.get("c")), PropertyFactory.lineWidth(0.8f), PropertyFactory.lineOpacity(0.6f)))
+    }
     photos.forEachIndexed { i, p -> style.addImage("ph$i", p.badge) }
     val photoJson = """{"type":"FeatureCollection","features":[${photos.mapIndexed { i, p ->
         """{"type":"Feature","geometry":{"type":"Point","coordinates":[${p.lon},${p.lat}]},"properties":{"img":"ph$i","i":$i}}"""
@@ -152,7 +163,8 @@ private fun draw(map: MapLibreMap, style: Style, lines: List<Pair<List<Pair<Doub
         ))
     }
     if (!fit) return
-    val all = route.map { LatLng(it.first, it.second) } + pins.map { LatLng(it.lat, it.lon) } + area.orEmpty().map { LatLng(it.first, it.second) }
+    val all = route.map { LatLng(it.first, it.second) } + pins.map { LatLng(it.lat, it.lon) } + area.orEmpty().map { LatLng(it.first, it.second) } +
+        hexes.map { h -> LatLng(h.first[0].first, h.first[0].second) }
     when {
         all.isEmpty() -> {}
         all.size == 1 || all.all { it.distanceTo(all.first()) < 50 } ->
