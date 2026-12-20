@@ -1,6 +1,9 @@
 package app.lifedata.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -146,7 +149,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
             onDismissRequest = { selected = null },
             title = { Text(place?.name ?: "Visit") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     place?.let { p ->
                         val site = if (p.area != null) siteOf(v, p, points) else null
                         DayMap(
@@ -160,6 +163,13 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                     }
                     Text("${Fmt.clock(v.startMs, vm.zone)} to ${Fmt.clock(v.endMs, vm.zone)}, ${Fmt.duration(v.endMs - v.startMs)}")
                     Text("Category: ${tree.path(vm.categoryOf(v)).joinToString(" › ") { it.name }}")
+                    val before = trips.lastOrNull { it.endMs in (v.startMs - 5 * 60_000)..(v.startMs + 5 * 60_000) }
+                    val after = trips.firstOrNull { it.startMs in (v.endMs - 5 * 60_000)..(v.endMs + 5 * 60_000) }
+                    if (before != null && after != null && before.id != after.id && before.source != "mileagelog" && after.source != "mileagelog") {
+                        OutlinedButton(onClick = { vm.io { vm.repo.joinTrips(before, after) }; selected = null }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                            Text("Just a pause? Join the ${modeName(modeOf(before.mode)).lowercase()} either side")
+                        }
+                    }
                     if (place?.area != null) siteOf(v, place, points)?.let { r ->
                         val zones = app.lifedata.core.SiteBreakdown.decode(place.zones)
                         zones.forEach { z -> Text("${z.name}: ${Fmt.duration(r.zoneMs[z.name] ?: 0)}") }
@@ -177,17 +187,10 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                     }
                     Row {
                         TextButton(onClick = { moving = v; selected = null }) { Text("Wrong place?") }
-                        TextButton(onClick = { mergingSpot = v; selected = null }) { Text("This spot is always…") }
                         TextButton(onClick = { selected = null; onPlace(v.placeId) }) { Text("Place details") }
                     }
+                    TextButton(onClick = { mergingSpot = v; selected = null }) { Text("This spot is always…") }
                     TextButton(onClick = { noting = v; selected = null }) { Text(if (v.note == null) "Add a note" else "Edit note") }
-                    val before = trips.lastOrNull { it.endMs in (v.startMs - 5 * 60_000)..(v.startMs + 5 * 60_000) }
-                    val after = trips.firstOrNull { it.startMs in (v.endMs - 5 * 60_000)..(v.endMs + 5 * 60_000) }
-                    if (before != null && after != null && before.id != after.id && before.source != "mileagelog" && after.source != "mileagelog") {
-                        TextButton(onClick = { vm.io { vm.repo.joinTrips(before, after) }; selected = null }) {
-                            Text("Just a pause? Join the ${modeName(modeOf(before.mode)).lowercase()} either side")
-                        }
-                    }
                 }
             },
             confirmButton = { TextButton(onClick = { picking = v; selected = null }) { Text("Reclassify") } },
