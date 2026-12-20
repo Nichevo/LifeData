@@ -74,7 +74,8 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
     var nextTrip by remember { mutableStateOf<app.lifedata.data.TripEntity?>(null) }
     var joinMsg by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(endMs) {
-        nextTrip = withContext(Dispatchers.IO) { db.trips().betweenNow(endMs, endMs + 60 * 60_000L).firstOrNull { it.startMs >= endMs } }
+        // Only offer to join across a short stop; longer gaps are real visits.
+        nextTrip = withContext(Dispatchers.IO) { db.trips().betweenNow(endMs, endMs + 45 * 60_000L).firstOrNull { it.startMs >= endMs && it.startMs - endMs <= 45 * 60_000L } }
     }
     var elevationSource by remember { mutableStateOf("") }
     var fixes by remember { mutableStateOf<List<app.lifedata.data.PointEntity>>(emptyList()) }
@@ -128,6 +129,17 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
                 ) { Text("Join with the next trip (${modeName(modeOf(nt.mode)).lowercase()}, after a ${Fmt.duration(gap)} stop)") }
             }
             joinMsg?.let { Text(it, color = Quiet, fontSize = 12.sp) }
+            if (trip?.source == "manual") {
+                TextButton(onClick = {
+                    trip?.let { t ->
+                        vm.io {
+                            db.trips().delete(t.id)
+                            (context.applicationContext as LifeDataApp).processor.processWindow(t.startMs - 3_600_000L, t.endMs + 3_600_000L)
+                        }
+                    }
+                    onBack()
+                }) { Text("Undo my changes (join or type) and re-detect this trip") }
+            }
             Spacer(Modifier.height(8.dp))
             DayMap(
                 route = emptyList(),

@@ -89,23 +89,29 @@ object TripStats {
         }
         val elevs = elevIdx.map { smoothElev[it] }
 
-        // Whole-km splits, plus the part km at the end.
+        // Whole-km splits, plus the part km at the end. Each split counts moving time only, so a
+        // stop (or a pause you joined into the trip) doesn't turn one km into a 10-hour "pace".
         val splits = ArrayList<Split>()
         var kmStartIdx = 0
         var nextKm = 1000.0
-        var lastT = pts[0].timeMs
+        var acc = 0L
         for (i in 1 until pts.size) {
+            val dt = pts[i].timeMs - pts[i - 1].timeMs
+            val seg = along[i] - along[i - 1]
+            val pairMoving = dt in 1 until 10 * 60_000L && seg / 1000 / (dt / 3_600_000.0) >= MOVING_KMH
+            var from = 0.0 // fraction of this pair already counted
             while (along[i] >= nextKm) {
-                val f = (nextKm - along[i - 1]) / (along[i] - along[i - 1]).coerceAtLeast(1e-9)
-                val t = pts[i - 1].timeMs + ((pts[i].timeMs - pts[i - 1].timeMs) * f).toLong()
-                splits += Split(splits.size + 1, t - lastT, elevDelta(smoothElev, kmStartIdx, i))
-                lastT = t
+                val f = ((nextKm - along[i - 1]) / seg.coerceAtLeast(1e-9)).coerceIn(from, 1.0)
+                if (pairMoving) acc += (dt * (f - from)).toLong()
+                splits += Split(splits.size + 1, acc, elevDelta(smoothElev, kmStartIdx, i))
+                acc = 0; from = f
                 kmStartIdx = i
                 nextKm += 1000
             }
+            if (pairMoving) acc += (dt * (1 - from)).toLong()
         }
         val rest = (dist - (nextKm - 1000)) / 1000
-        if (rest >= 0.1) splits += Split(splits.size + 1, pts.last().timeMs - lastT, elevDelta(smoothElev, kmStartIdx, pts.size - 1), rest)
+        if (rest >= 0.1) splits += Split(splits.size + 1, acc, elevDelta(smoothElev, kmStartIdx, pts.size - 1), rest)
 
         val walkingPace = if (movingKmh > 0.5) 60.0 / movingKmh else null
         return TripStatsResult(

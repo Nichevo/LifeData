@@ -58,6 +58,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
     var editingTimes by remember { mutableStateOf<VisitEntity?>(null) }
     var splitting by remember { mutableStateOf<VisitEntity?>(null) }
     var moving by remember { mutableStateOf<VisitEntity?>(null) }
+    var mergingSpot by remember { mutableStateOf<VisitEntity?>(null) }
     var addPlace by remember { mutableStateOf(false) }
     var noting by remember { mutableStateOf<VisitEntity?>(null) }
     var addAt by remember { mutableStateOf<app.lifedata.data.PlaceEntity?>(null) }
@@ -176,6 +177,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                     }
                     Row {
                         TextButton(onClick = { moving = v; selected = null }) { Text("Wrong place?") }
+                        TextButton(onClick = { mergingSpot = v; selected = null }) { Text("This spot is always…") }
                         TextButton(onClick = { selected = null; onPlace(v.placeId) }) { Text("Place details") }
                     }
                     TextButton(onClick = { noting = v; selected = null }) { Text(if (v.note == null) "Add a note" else "Edit note") }
@@ -210,6 +212,12 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
         PlacePickerDialog("Where were you really?", places.filter { it.id != v.placeId }, here?.lat, here?.lon,
             onPick = { p -> vm.io { vm.repo.changeVisitPlace(v, p.id) }; moving = null },
             onDismiss = { moving = null })
+    }
+    mergingSpot?.let { v ->
+        val here = places.firstOrNull { it.id == v.placeId }
+        PlacePickerDialog("This spot is really… (all its visits move there, and it'll match from now on)", places.filter { it.id != v.placeId }, here?.lat, here?.lon,
+            onPick = { p -> if (here != null) vm.io { vm.repo.mergePlaces(here, p) }; mergingSpot = null },
+            onDismiss = { mergingSpot = null })
     }
     if (addPlace) {
         val last = points.lastOrNull()

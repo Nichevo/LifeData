@@ -163,6 +163,13 @@ class Repository(val db: AppDatabase) {
     suspend fun mergePlaces(from: PlaceEntity, into: PlaceEntity) {
         db.visits().movePlace(from.id, into.id)
         db.places().delete(from.id)
+        // A spot just next door (GPS drift at home, say) should match [into] from now on too,
+        // so widen its catch area to reach it, within reason.
+        val d = app.lifedata.core.Geo.distanceM(from.lat, from.lon, into.lat, into.lon)
+        if (into.area == null && d <= 250 && d + 25 > into.radiusM) {
+            val fresh = db.places().allNow().firstOrNull { it.id == into.id } ?: into
+            db.places().update(fresh.copy(radiusM = d + 25))
+        }
     }
 
     /** Finds or creates a category path such as [Shopping, Supermarkets]; returns the last id. */

@@ -25,6 +25,14 @@ class TripStatsTest {
         assertTrue(s.splits.all { it.ms in 700_000L..740_000L }, s.splits.toString())
     }
 
+    @Test fun aPauseDoesNotWreckASplit() {
+        // Same walk, but stood still for 2 hours at 1.5 km.
+        val pause = 2 * 3_600_000L
+        val paused = pts.map { p -> if (p.lat > -36.85 + 1500 * degPerM) p.copy(timeMs = p.timeMs + pause) else p }
+        val s = TripStats.of(paused, start, start + n * stepS * 1000L + pause)
+        assertTrue(s.splits.all { it.ms in 700_000L..740_000L }, s.splits.toString())
+    }
+
     @Test fun climbIgnoresNoise() {
         val noisy = pts.mapIndexed { i, p -> p.copy(elevM = p.elevM!! + if (i % 2 == 0) 1.5 else -1.5) }
         val s = TripStats.of(noisy, start, start + n * stepS * 1000L)
