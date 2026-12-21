@@ -50,6 +50,7 @@ fun TodayScreen(vm: MainViewModel, onCategory: (Long) -> Unit, onPlace: (Long) -
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         app.lifedata.ui.DayHeader(null, day, LocalDate.now(vm.zone)) { vm.day.value = it }
+        DaySummary(vm, day)
 
         val current = visits.lastOrNull()?.takeIf { isToday && now - it.endMs < 30 * 60_000L }
         current?.let { v ->
@@ -78,6 +79,7 @@ fun TodayScreen(vm: MainViewModel, onCategory: (Long) -> Unit, onPlace: (Long) -
             }
         }
         app.lifedata.connect.DayHappenings(vm.startOf(day), minOf(vm.startOf(day.plusDays(1)), now))
+        OnThisDayCard(vm, day) { vm.day.value = it }
         Row(Modifier.padding(vertical = 16.dp), horizontalArrangement = Arrangement.Center) {}
     }
 }

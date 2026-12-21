@@ -107,7 +107,7 @@ fun DataControls(vm: MainViewModel) {
             title = { Text("Delete ${d.format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy"))}?") },
             text = { Text("All visits, trips and GPS points from that day are removed from this phone. This can't be undone (unless you restore a backup).") },
             confirmButton = { TextButton(onClick = {
-                vm.io { vm.repo.deleteDay(vm.startOf(d), vm.startOf(d.plusDays(1))) }
+                vm.io { vm.repo.deleteDay(vm.startOf(d), vm.startOf(d.plusDays(1))); app.lifedata.processing.Weather.forget(context) }
                 message = "Deleted ${d.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}."
                 confirmDay = null
             }) { Text("Delete", color = Color(0xFFB3261E)) } },
@@ -126,7 +126,7 @@ fun DataControls(vm: MainViewModel) {
                 }
             },
             confirmButton = { TextButton(enabled = typed.trim() == "DELETE", onClick = {
-                vm.io { vm.repo.deleteEverything() }
+                vm.io { vm.repo.deleteEverything(); app.lifedata.processing.Weather.forget(context) }
                 message = "All data deleted."
                 wipe = false
             }) { Text("Delete everything", color = Color(0xFFB3261E)) } },

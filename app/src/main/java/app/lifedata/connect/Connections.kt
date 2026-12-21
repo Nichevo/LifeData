@@ -30,10 +30,12 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import app.lifedata.core.DayGlance
 import app.lifedata.ui.Card
 import app.lifedata.ui.Fmt
 import app.lifedata.ui.Ink
@@ -53,10 +55,28 @@ object HealthData {
         HealthPermission.getReadPermission(ExerciseSessionRecord::class),
     )
 
+    /** Asked for separately so people who connected before sleep was added stay connected. */
+    val sleepPermission = HealthPermission.getReadPermission(SleepSessionRecord::class)
+
     fun available(context: Context) = HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
 
     suspend fun granted(context: Context): Boolean = available(context) &&
         runCatching { HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions().containsAll(permissions) }.getOrDefault(false)
+
+    suspend fun sleepGranted(context: Context): Boolean = available(context) &&
+        runCatching { sleepPermission in HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions() }.getOrDefault(false)
+
+    /** Time asleep in the sleeps you woke from between the two times, leaving out time awake in bed. */
+    suspend fun sleepMs(context: Context, startMs: Long, endMs: Long): Long? = runCatching {
+        val awake = setOf(SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED)
+        val sleeps = HealthConnectClient.getOrCreate(context).readRecords(
+            ReadRecordsRequest(SleepSessionRecord::class, TimeRangeFilter.between(Instant.ofEpochMilli(startMs - 18 * 3_600_000L), Instant.ofEpochMilli(endMs)))
+        ).records.filter { it.endTime.toEpochMilli() in startMs until endMs }
+        DayGlance.unionMs(sleeps.flatMap { s ->
+            if (s.stages.isEmpty()) listOf(s.startTime.toEpochMilli() to s.endTime.toEpochMilli())
+            else s.stages.filter { it.stage !in awake }.map { it.startTime.toEpochMilli() to it.endTime.toEpochMilli() }
+        }).takeIf { it > 0 }
+    }.getOrNull()
 
     suspend fun steps(context: Context, startMs: Long, endMs: Long): Long? = runCatching {
         val r = HealthConnectClient.getOrCreate(context).aggregate(
@@ -113,22 +133,27 @@ fun VisitHappenings(startMs: Long, endMs: Long) {
     }
 }
 
-/** On Today: steps, workouts and calendar events for the day. */
+/** On Today: steps, sleep, workouts and calendar events for the day. */
 @Composable
 fun DayHappenings(startMs: Long, endMs: Long) {
     val context = LocalContext.current
     var steps by remember(startMs) { mutableStateOf<Long?>(null) }
+    var sleep by remember(startMs) { mutableStateOf<Long?>(null) }
     var list by remember(startMs) { mutableStateOf<List<Happening>>(emptyList()) }
     LaunchedEffect(startMs, endMs) {
         steps = if (HealthData.granted(context)) HealthData.steps(context, startMs, endMs) else null
+        sleep = if (HealthData.sleepGranted(context)) HealthData.sleepMs(context, startMs, endMs) else null
         list = happenings(context, startMs, endMs)
     }
-    if (steps == null && list.isEmpty()) return
+    if (steps == null && sleep == null && list.isEmpty()) return
     val zone = ZoneId.systemDefault()
     SectionLabel("From your other apps")
     Card {
         Column(Modifier.padding(14.dp)) {
-            steps?.let { Text("%,d steps".format(it), color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(steps?.let { "%,d steps".format(it) } ?: "", Modifier.weight(1f), color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                sleep?.let { Text("Slept ${Fmt.duration(it)}", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+            }
             list.forEach { h ->
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
                     Text(h.title, Modifier.weight(1f), color = Ink, fontSize = 14.sp)
@@ -145,8 +170,11 @@ fun ConnectionsSection() {
     val context = LocalContext.current
     var hcOk by remember { mutableStateOf(false) }
     var calOk by remember { mutableStateOf(CalendarData.allowed(context)) }
-    LaunchedEffect(Unit) { hcOk = HealthData.granted(context) }
-    val hcAsk = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { hcOk = it.containsAll(HealthData.permissions) }
+    var sleepOk by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { hcOk = HealthData.granted(context); sleepOk = HealthData.sleepGranted(context) }
+    val hcAsk = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) {
+        hcOk = hcOk || it.containsAll(HealthData.permissions); sleepOk = sleepOk || HealthData.sleepPermission in it
+    }
     val calAsk = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { calOk = it }
 
     SectionLabel("Connections")
@@ -157,12 +185,13 @@ fun ConnectionsSection() {
                 Text(
                     when {
                         !HealthData.available(context) -> "Not available on this phone"
-                        hcOk -> "Connected: steps and workouts show on Today and on visits"
-                        else -> "Show steps and workouts beside your places (read only)"
+                        hcOk && sleepOk -> "Connected: steps, sleep and workouts show on Today and on visits"
+                        hcOk -> "Connected for steps and workouts. Add sleep to show it on Today"
+                        else -> "Show steps, sleep and workouts beside your places (read only)"
                     }, color = Quiet, fontSize = 12.5.sp,
                 )
             }
-            if (HealthData.available(context) && !hcOk) OutlinedButton(onClick = { hcAsk.launch(HealthData.permissions) }) { Text("Connect") }
+            if (HealthData.available(context) && !(hcOk && sleepOk)) OutlinedButton(onClick = { hcAsk.launch(HealthData.permissions + HealthData.sleepPermission) }) { Text(if (hcOk) "Add sleep" else "Connect") }
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

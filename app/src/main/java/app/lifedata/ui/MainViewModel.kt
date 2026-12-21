@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.delay
@@ -27,6 +28,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
+
+data class DayRecord(val visits: List<VisitEntity>, val trips: List<TripEntity>, val points: List<app.lifedata.data.PointEntity>)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LifeDataApp
@@ -76,6 +79,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     fun visitsForPlace(placeId: Long): Flow<List<VisitEntity>> = app.db.visits().forPlace(placeId)
+
+    /** Everything recorded on one day, read once (for looking back at another day than the one shown). */
+    suspend fun dayRecord(d: LocalDate): DayRecord {
+        val s = startOf(d); val t = startOf(d.plusDays(1))
+        return DayRecord(app.db.visits().betweenNow(s, t), app.db.trips().betweenNow(s, t), app.db.points().between(s, t))
+    }
+
+    /** Where most of a day was spent, for its weather. Today falls back to the latest fix. */
+    suspend fun whereOn(d: LocalDate): Pair<Double, Double>? {
+        val s = startOf(d); val t = startOf(d.plusDays(1))
+        val longest = app.db.visits().betweenNow(s, t).groupBy { it.placeId }
+            .maxByOrNull { (_, v) -> v.sumOf { minOf(it.endMs, t) - maxOf(it.startMs, s) } }?.key
+        app.db.places().allNow().firstOrNull { it.id == longest }?.let { return it.lat to it.lon }
+        return if (d == LocalDate.now(zone)) app.db.points().latest().first()?.let { it.lat to it.lon } else null
+    }
 
     fun startOf(d: LocalDate) = d.atStartOfDay(zone).toInstant().toEpochMilli()
 

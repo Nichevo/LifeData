@@ -136,7 +136,10 @@ class MainActivity : FragmentActivity() {
                         }
                         composable("trends") { TrendsScreen(vm, onDrill = { p, d, id -> nav.navigate("drill/$p/$d/$id") }, onPlaces = { nav.navigate("places") }) }
                         composable("places") { app.lifedata.ui.screens.PlacesScreen(vm, onPlace = { nav.navigate("place/$it") }, onBack = { nav.popBackStack() }) }
-                        composable("insights") { app.lifedata.ui.screens.InsightsScreen(vm) }
+                        composable("insights") { app.lifedata.ui.screens.InsightsScreen(vm, onOpenDay = { d, timeline ->
+                            vm.day.value = d
+                            nav.navigate(if (timeline) "timeline" else "today") { popUpTo("today"); launchSingleTop = true }
+                        }) }
                         composable("data") { DataScreen(vm, onSetup = { nav.navigate("setup") }) }
                         composable(
                             "drill/{period}/{day}/{cat}",
