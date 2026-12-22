@@ -4,12 +4,13 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.withTransaction
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [PointEntity::class, CategoryEntity::class, PlaceEntity::class, VisitEntity::class, TripEntity::class, ActivityEntity::class, GoalEntity::class],
-    version = 8,
+    entities = [PointEntity::class, CategoryEntity::class, PlaceEntity::class, VisitEntity::class, TripEntity::class, ActivityEntity::class, GoalEntity::class, RemovedEntity::class],
+    version = AppDatabase.VERSION,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -20,12 +21,19 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun trips(): TripDao
     abstract fun activities(): ActivityDao
     abstract fun goals(): GoalDao
+    abstract fun removed(): RemovedDao
 
     companion object {
         const val NAME = "lifedata.db"
-        fun create(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+        const val VERSION = 9
+        fun create(context: Context): AppDatabase {
+            app.lifedata.sync.RestoreFiles.applyPending(context.getDatabasePath(NAME))
+            return open(context, NAME)
+        }
+
+        fun open(context: Context, name: String): AppDatabase =
+            Room.databaseBuilder(context, AppDatabase::class.java, name)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .build()
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -72,5 +80,20 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE places ADD COLUMN zones TEXT")
             }
         }
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE visits ADD COLUMN fixed INTEGER NOT NULL DEFAULT 0")
+                // Visits edited before now keep exactly the times they have.
+                db.execSQL("UPDATE visits SET fixed = 3 WHERE locked = 1 OR source != 'auto'")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `removed` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL, `fixed` INTEGER NOT NULL, `externalId` TEXT)")
+            }
+        }
     }
+}
+
+/** The whole database as one file. Nothing can be written while it's read, so the copy is never half of a change. */
+suspend fun AppDatabase.copyBytes(context: Context): ByteArray {
+    // Fold the write-ahead log into the main file first, so one file is a complete copy.
+    openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }
+    return withTransaction { context.getDatabasePath(AppDatabase.NAME).readBytes() }
 }

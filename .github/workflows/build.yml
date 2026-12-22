@@ -48,6 +48,11 @@ jobs:
           LIFEDATA_DROPBOX_APP_KEY: ${{ secrets.LIFEDATA_DROPBOX_APP_KEY }}
         run: ./gradlew :app:assembleRelease --no-daemon
 
+      - name: Tests of corrections, restore and upgrades
+        env:
+          LIFEDATA_DROPBOX_APP_KEY: ${{ secrets.LIFEDATA_DROPBOX_APP_KEY }}
+        run: ./gradlew :app:testReleaseUnitTest --no-daemon
+
       - name: Show signing certificate
         continue-on-error: true
         run: |

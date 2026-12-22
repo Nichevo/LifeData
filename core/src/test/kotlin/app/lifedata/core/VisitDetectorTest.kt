@@ -79,4 +79,20 @@ class VisitDetectorTest {
         val pts = stay(home, 0, 30) + GeoPoint(min(15), 1.0, 1.0, 900f)
         assertEquals(1, VisitDetector().detect(pts).size)
     }
+
+    @Test
+    fun `one bad fix during an evening at home is not an outing`() {
+        val bad = GeoPoint(min(61), 0.0018, 0.0, 100f) // 200 m off for a single fix
+        val far = GeoPoint(min(91), 0.27, 0.0, 100f)   // 30 km away and back within two minutes
+        val segs = VisitDetector().detect(stay(home, 0, 180) + bad + far)
+        assertEquals(1, segs.size)
+        assertEquals(min(180), (segs.single() as VisitSegment).endMs)
+    }
+
+    @Test
+    fun `one fix from a real errand is kept`() {
+        // 2 km there and back over 40 minutes, with a single fix at the far end.
+        val segs = VisitDetector().detect(stay(home, 0, 60) + GeoPoint(min(80), gym.first, gym.second, 20f) + stay(home, 100, 180))
+        assertTrue(segs.any { it is TripSegment && it.distanceM > 3_000 }, "$segs")
+    }
 }

@@ -63,6 +63,13 @@ data class WidgetSnapshot(
     val weekPlaces: Int = 0,
 ) {
     companion object {
+        /** For when the data can't be read: blank, never the picker's made-up figures. */
+        fun empty() = WidgetSnapshot(
+            nowPlace = null, nowCategory = null, nowColor = 0xFF9AA0A6, nowSinceMs = null, nowMs = 0, moving = false,
+            today = emptyList(), week = emptyList(), goals = emptyList(), monthName = "", month = emptyList(), monthFirstWeekday = 1,
+            travel = emptyList(), towns = 0, longestKm = 0.0,
+        )
+
         /** Shown in the widget picker, so you can see what each widget will look like. */
         fun sample(): WidgetSnapshot {
             val now = System.currentTimeMillis()

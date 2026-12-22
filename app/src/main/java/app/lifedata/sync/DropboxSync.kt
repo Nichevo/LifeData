@@ -5,21 +5,27 @@ import app.lifedata.BuildConfig
 import app.lifedata.LifeDataApp
 import app.lifedata.core.Exporters
 import app.lifedata.data.AppDatabase
+import app.lifedata.data.copyBytes
 import com.dropbox.core.DbxRequestConfig
 import com.dropbox.core.android.Auth
 import com.dropbox.core.oauth.DbxCredential
 import com.dropbox.core.v2.DbxClientV2
+import com.dropbox.core.v2.files.FileMetadata
+import com.dropbox.core.v2.files.GetMetadataErrorException
+import com.dropbox.core.v2.files.ListFolderErrorException
 import com.dropbox.core.v2.files.WriteMode
 import java.io.ByteArrayOutputStream
-import java.io.File
+import java.security.GeneralSecurityException
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
  * Copies your data into the LifeData app folder in Dropbox:
  *   exports/lifedata.csv, exports/lifedata.geojson  - everything, rewritten each sync
  *   gpx/YYYY-MM-DD.gpx                              - one route file per day (last 7 days)
  *   backup/lifedata-backup.ldbak                    - encrypted full database (if a passphrase is set)
+ *   backup/older/                                   - backups from another phone or an earlier install, kept as they were
  * The phone stays the master copy; Dropbox gets copies.
  */
 class DropboxSync(private val context: Context) {
@@ -31,12 +37,19 @@ class DropboxSync(private val context: Context) {
 
     /** Opens the Dropbox app or browser to sign in. Call [finishSignIn] from onResume. */
     fun startSignIn() {
+        prefs.awaitingSignIn = true
         Auth.startOAuth2PKCE(context, BuildConfig.DROPBOX_APP_KEY, config, listOf("files.content.write", "files.content.read"))
     }
 
-    /** Returns true if a sign-in just completed. */
+    /**
+     * Returns true if a sign-in just completed. Dropbox's library keeps handing back its last
+     * answer for as long as the app runs, so without the check Disconnect would undo itself.
+     */
     fun finishSignIn(): Boolean {
+        if (!prefs.awaitingSignIn) return false
         val cred = Auth.getDbxCredential() ?: return false
+        prefs.awaitingSignIn = false
+        prefs.backupLinked = false // it may be another account
         prefs.dropboxCredential = DbxCredential.Writer.writeToString(cred)
         SyncWorker.schedule(context)
         MileageLogWorker.schedule(context)
@@ -44,6 +57,7 @@ class DropboxSync(private val context: Context) {
     }
 
     fun disconnect() {
+        prefs.awaitingSignIn = false
         prefs.dropboxCredential = null
         SyncWorker.cancel(context)
         MileageLogWorker.cancel(context)
@@ -59,8 +73,10 @@ class DropboxSync(private val context: Context) {
         val c = client()
         val zone = ZoneId.systemDefault()
         val rows = app.repo.exportRows()
-        upload(c, "/exports/lifedata.csv", Exporters.csv(rows).toByteArray())
-        upload(c, "/exports/lifedata.geojson", Exporters.geoJson(rows).toByteArray())
+        if (rows.isNotEmpty()) {
+            upload(c, "/exports/lifedata.csv", Exporters.csv(rows).toByteArray())
+            upload(c, "/exports/lifedata.geojson", Exporters.geoJson(rows).toByteArray())
+        }
         var gpxDays = 0
         val today = LocalDate.now(zone)
         for (i in 0..6) {
@@ -72,8 +88,13 @@ class DropboxSync(private val context: Context) {
                 upload(c, "/gpx/$d.gpx", Exporters.gpx(pts, "LifeData $d").toByteArray()); gpxDays++
             }
         }
-        val backedUp = prefs.backupPassphrase?.let { pass ->
-            upload(c, BACKUP_PATH, BackupCrypto.encrypt(databaseBytes(app.db), pass.toCharArray())); true
+        // An empty phone has nothing worth keeping, and must never replace a backup that has.
+        val backedUp = prefs.backupPassphrase?.takeIf { rows.isNotEmpty() }?.let { pass ->
+            val sealed = BackupCrypto.encrypt(app.db.copyBytes(context), pass.toCharArray())
+            if (!prefs.backupLinked) setAside(c)
+            upload(c, BACKUP_PATH, sealed)
+            prefs.backupLinked = true
+            true
         } ?: false
         runCatching { MileageLogImport(context).run() }
         val msg = "Synced ${rows.size} visits and trips, $gpxDays GPX days" + if (backedUp) ", encrypted backup" else ""
@@ -82,32 +103,77 @@ class DropboxSync(private val context: Context) {
         return msg
     }
 
-    /** Downloads the encrypted backup and replaces this phone's database with it. */
-    fun restore(passphrase: String): String {
+    /** Moves a backup this phone didn't make out of the way, instead of writing over it. */
+    private fun setAside(c: DbxClientV2) {
+        val old = backupIn(c) ?: return
+        val made = OLDER_NAME.format(old.serverModified.toInstant().atZone(ZoneId.systemDefault()))
+        c.files().moveV2Builder(BACKUP_PATH, "$OLDER_FOLDER/lifedata-backup-$made.ldbak").withAutorename(true).start()
+    }
+
+    private fun backupIn(c: DbxClientV2): FileMetadata? = try {
+        c.files().getMetadata(BACKUP_PATH) as? FileMetadata
+    } catch (e: GetMetadataErrorException) {
+        if (e.errorValue.isPath && e.errorValue.pathValue.isNotFound) null else throw e
+    }
+
+    /** A backup in Dropbox. [current] is the one each sync updates; the rest were set aside. */
+    data class Backup(val path: String, val savedMs: Long, val sizeBytes: Long, val current: Boolean)
+
+    /** Every backup there is to restore, the current one first, then newest to oldest. */
+    fun backups(): List<Backup> {
+        val c = client()
+        val older = try {
+            var page = c.files().listFolder(OLDER_FOLDER)
+            val found = page.entries.toMutableList()
+            while (page.hasMore) { page = c.files().listFolderContinue(page.cursor); found += page.entries }
+            found.filterIsInstance<FileMetadata>()
+        } catch (e: ListFolderErrorException) {
+            if (e.errorValue.isPath && e.errorValue.pathValue.isNotFound) emptyList() else throw e
+        }
+        fun FileMetadata.toBackup(current: Boolean) = Backup(pathLower ?: pathDisplay, serverModified.time, size, current)
+        return listOfNotNull(backupIn(c)?.toBackup(true)) + older.map { it.toBackup(false) }.sortedByDescending { it.savedMs }
+    }
+
+    /**
+     * Downloads a backup and checks it, ready to replace this phone's data the next time
+     * LifeData starts. Until then nothing on the phone has changed.
+     */
+    fun restore(backup: Backup, passphrase: String): String {
         val out = ByteArrayOutputStream()
-        client().files().download(BACKUP_PATH).download(out)
-        val plain = BackupCrypto.decrypt(out.toByteArray(), passphrase.toCharArray())
-        val app = context.applicationContext as LifeDataApp
-        val dbFile = context.getDatabasePath(AppDatabase.NAME)
-        app.db.close()
-        File(dbFile.path + "-wal").delete()
-        File(dbFile.path + "-shm").delete()
-        dbFile.writeBytes(plain)
+        client().files().download(backup.path).download(out)
+        val plain = try {
+            BackupCrypto.decrypt(out.toByteArray(), passphrase.toCharArray())
+        } catch (e: GeneralSecurityException) {
+            throw IllegalArgumentException("that passphrase doesn't open this backup.", e)
+        }
+        RestoreFiles.stage(context.getDatabasePath(AppDatabase.NAME), plain, AppDatabase.VERSION)
         prefs.backupPassphrase = passphrase
+        prefs.backupLinked = backup.current
         return "Restored. LifeData will now close; open it again."
+    }
+
+    fun canUndoRestore() = RestoreFiles.canUndo(context.getDatabasePath(AppDatabase.NAME))
+
+    /** Goes back to what was on this phone before the last restore. */
+    fun undoRestore(): String {
+        RestoreFiles.stageUndo(context.getDatabasePath(AppDatabase.NAME))
+        prefs.backupLinked = false
+        return "Going back to what was here before. LifeData will now close; open it again."
+    }
+
+    /** After "Delete all my data": forgets the local copies, and leaves the one in Dropbox alone from now on. */
+    fun dataDeleted() {
+        prefs.backupLinked = false
+        RestoreFiles.forget(context.getDatabasePath(AppDatabase.NAME))
     }
 
     private fun upload(c: DbxClientV2, path: String, bytes: ByteArray) {
         c.files().uploadBuilder(path).withMode(WriteMode.OVERWRITE).withMute(true).uploadAndFinish(bytes.inputStream())
     }
 
-    private fun databaseBytes(db: AppDatabase): ByteArray {
-        // Fold the write-ahead log into the main file so one file is a complete copy.
-        db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }
-        return context.getDatabasePath(AppDatabase.NAME).readBytes()
-    }
-
     companion object {
         const val BACKUP_PATH = "/backup/lifedata-backup.ldbak"
+        private const val OLDER_FOLDER = "/backup/older"
+        private val OLDER_NAME = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm")
     }
 }

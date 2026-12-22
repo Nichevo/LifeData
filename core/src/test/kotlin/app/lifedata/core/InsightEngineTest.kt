@@ -117,4 +117,40 @@ class InsightEngineTest {
         assertTrue(en.ask("How long is my commute?").headline.contains("25m"))
         assertEquals("Pak'nSave", en.ask("Where do I go most on Saturdays?").headline)
     }
+
+    @Test fun `time with nothing recorded isn't time away`() {
+        val d = LocalDate.of(2026, 12, 1)
+        val e = listOf(
+            TimeEntry(at(d, 0), at(d, 8), 1, HOME), TimeEntry(at(d, 9), at(d, 17), 2, OFFICE), TimeEntry(at(d, 18), at(d, 23), 1, HOME),
+            // The recorder was off for 20 days.
+            TimeEntry(at(d.plusDays(21), 0), at(d.plusDays(21), 8), 1, HOME),
+        )
+        assertEquals(10 * 3_600_000L, engine(e, d.plusDays(21)).records().longestAwayMs)
+    }
+
+    @Test fun `a weekend away still counts in full`() {
+        val d = LocalDate.of(2026, 12, 1)
+        val e = listOf(TimeEntry(at(d, 0), at(d, 8), 1, HOME), TimeEntry(at(d, 11), at(d.plusDays(2), 10), 7, BEACH), TimeEntry(at(d.plusDays(2), 13), at(d.plusDays(2), 20), 1, HOME))
+        assertEquals(53 * 3_600_000L, engine(e, d.plusDays(3)).records().longestAwayMs)
+    }
+
+    @Test fun `questions about time count visits that began before the period`() {
+        val d = LocalDate.of(2026, 12, 14) // a Monday
+        val e = engine(listOf(TimeEntry(at(d.minusDays(1), 18), at(d, 8), 1, HOME), TimeEntry(at(d, 9), at(d, 14), 2, OFFICE)), d)
+        assertTrue(e.ask("How much time did I spend at home today").headline.startsWith("8h"), e.ask("How much time did I spend at home today").headline)
+    }
+
+    @Test fun `leaving home belongs to the day you left`() {
+        val sun = LocalDate.of(2026, 12, 13)
+        val e = listOf(
+            TimeEntry(at(sun, 18), at(sun.plusDays(1), 7, 30), 1, HOME), TimeEntry(at(sun.plusDays(1), 8), at(sun.plusDays(1), 17), 2, OFFICE),
+            TimeEntry(at(sun.plusDays(1), 18), at(sun.plusDays(2), 7, 30), 1, HOME), TimeEntry(at(sun.plusDays(2), 8), at(sun.plusDays(2), 17), 2, OFFICE),
+            // Friday evening until Saturday morning isn't a weekday departure.
+            TimeEntry(at(sun.plusDays(5), 18), at(sun.plusDays(6), 11), 1, HOME),
+            // Still home this Wednesday morning, so not left yet.
+            TimeEntry(at(sun.plusDays(9), 18), at(sun.plusDays(10), 10), 1, HOME),
+        )
+        val now = at(sun.plusDays(10), 10)
+        assertEquals(LocalTime.of(7, 30), InsightEngine(e, names, towns, tree, zone, now).routine().usual.leaveHome)
+    }
 }

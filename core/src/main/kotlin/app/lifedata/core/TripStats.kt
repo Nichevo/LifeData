@@ -30,6 +30,8 @@ data class TripStatsResult(
     val route: List<Pair<Double, Double>>,
 )
 
+data class Heights(val values: List<Double?>, val fromTerrain: Boolean)
+
 /**
  * Works out distance, speed, pace, climb and km splits for one trip from its GPS fixes.
  * Rough fixes are dropped, speed is smoothed over a short window, and climb counts only
@@ -129,6 +131,22 @@ object TripStats {
             splits = splits,
             route = pts.map { it.lat to it.lon },
         )
+    }
+
+    /**
+     * The heights to use for a trip: from the terrain map when they cover it from end to end
+     * (long trips are only sampled), else from GPS. Never a mix, because the two can differ by
+     * tens of metres and switching between them would look like climbing.
+     */
+    fun heights(terrain: List<Double?>, gps: List<Double?>): Heights {
+        val known = terrain.indices.filter { terrain[it] != null }
+        val widest = (listOf(-1) + known + listOf(terrain.size)).zipWithNext { a, b -> b - a }.maxOrNull() ?: 0
+        val covers = known.size >= 2 && widest <= maxOf(2, terrain.size / 5)
+        return when {
+            covers -> Heights(terrain, true)
+            gps.count { it != null } >= 2 -> Heights(gps, false)
+            else -> Heights(terrain, true)
+        }
     }
 
     private fun elevDelta(e: DoubleArray, from: Int, to: Int): Double {

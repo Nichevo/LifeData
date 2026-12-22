@@ -1,15 +1,19 @@
 package app.lifedata.ui.screens
 
 import android.os.Process
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,8 +39,9 @@ import app.lifedata.ui.Ink
 import app.lifedata.ui.MainViewModel
 import app.lifedata.ui.Quiet
 import app.lifedata.ui.SectionLabel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /** Dropbox, encrypted backup and app lock settings. [refreshKey] changes when the screen resumes. */
 @Composable
@@ -49,7 +54,21 @@ fun SyncSection(vm: MainViewModel, refreshKey: Int) {
     var hasPass by remember(refreshKey) { mutableStateOf(prefs.backupPassphrase != null) }
     var lock by remember { mutableStateOf(prefs.appLock) }
     var askPass by remember { mutableStateOf(false) }
-    var askRestore by remember { mutableStateOf(false) }
+    var backups by remember { mutableStateOf<List<DropboxSync.Backup>?>(null) }
+    var restoreStatus by remember { mutableStateOf<String?>(null) }
+    var canUndo by remember(refreshKey) { mutableStateOf(dropbox.canUndoRestore()) }
+    var askUndo by remember { mutableStateOf(false) }
+
+    /** Runs a restore step, then closes the app so the swap happens on a clean start. */
+    fun restoring(step: suspend () -> String) = vm.io {
+        restoreStatus = "Restoring…"
+        val r = runCatching { step() }
+        restoreStatus = r.getOrElse { "Nothing was restored: ${it.message}" }
+        if (r.isSuccess) {
+            kotlinx.coroutines.delay(2_500)
+            Process.killProcess(Process.myPid())
+        }
+    }
 
     SectionLabel("Dropbox")
     Card {
@@ -109,8 +128,17 @@ fun SyncSection(vm: MainViewModel, refreshKey: Int) {
         )
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { askPass = true }, modifier = Modifier.weight(1f)) { Text(if (hasPass) "Change passphrase" else "Set passphrase") }
-            OutlinedButton(onClick = { askRestore = true }, enabled = connected, modifier = Modifier.weight(1f)) { Text("Restore") }
+            OutlinedButton(onClick = {
+                restoreStatus = "Looking for backups…"
+                vm.io {
+                    runCatching { dropbox.backups() }
+                        .onSuccess { found -> restoreStatus = if (found.isEmpty()) "No backups in Dropbox yet." else null; backups = found.ifEmpty { null } }
+                        .onFailure { restoreStatus = "Couldn't look for backups: ${it.message}" }
+                }
+            }, enabled = connected, modifier = Modifier.weight(1f)) { Text("Restore") }
         }
+        restoreStatus?.let { Text(it, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), color = Ink, fontSize = 13.sp) }
+        if (canUndo) TextButton(onClick = { askUndo = true }, modifier = Modifier.padding(horizontal = 6.dp)) { Text("Undo the last restore") }
     }
 
     SectionLabel("Privacy")
@@ -131,22 +159,42 @@ fun SyncSection(vm: MainViewModel, refreshKey: Int) {
         prefs.backupPassphrase = p; hasPass = true; askPass = false
         if (connected) SyncWorker.runNow(context)
     }
-    if (askRestore) PassDialog("Restore from Dropbox", "This replaces everything on this phone with your last backup. Enter the backup passphrase.", onDismiss = { askRestore = false }) { p ->
-        askRestore = false
-        vm.io {
-            status = "Restoring…"
-            val r = runCatching { withContext(Dispatchers.IO) { dropbox.restore(p) } }
-            status = r.getOrElse { "Restore failed: ${it.message}" }
-            if (r.isSuccess) {
-                kotlinx.coroutines.delay(2_500)
-                Process.killProcess(Process.myPid())
-            }
+    backups?.let { found ->
+        var picked by remember(found) { mutableStateOf(found.first()) }
+        PassDialog("Restore from Dropbox", "This replaces everything on this phone with the backup. Enter the passphrase it was made with.",
+            onDismiss = { backups = null },
+            extra = {
+                if (found.size > 1) Column(Modifier.padding(top = 8.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                    found.forEach { b ->
+                        Row(Modifier.fillMaxWidth().clickable { picked = b }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = b == picked, onClick = { picked = b })
+                            Text(describe(b, vm.zone), fontSize = 14.sp)
+                        }
+                    }
+                } else Text(describe(picked, vm.zone), Modifier.padding(top = 8.dp), fontSize = 14.sp)
+            },
+        ) { p ->
+            val b = picked
+            backups = null
+            restoring { dropbox.restore(b, p) }
         }
     }
+    if (askUndo) AlertDialog(
+        onDismissRequest = { askUndo = false },
+        title = { Text("Undo the last restore?") },
+        text = { Text("Puts back what was on this phone before the restore. Anything recorded since then goes, but you can come back to it the same way.") },
+        confirmButton = { TextButton(onClick = { askUndo = false; restoring { dropbox.undoRestore() } }) { Text("Undo restore") } },
+        dismissButton = { TextButton(onClick = { askUndo = false }) { Text("Cancel") } },
+    )
+}
+
+private fun describe(b: DropboxSync.Backup, zone: ZoneId): String {
+    val day = DateTimeFormatter.ofPattern("d MMM yyyy").format(Instant.ofEpochMilli(b.savedMs).atZone(zone))
+    return "$day, ${Fmt.clock(b.savedMs, zone)} (${"%.1f".format(b.sizeBytes / 1_048_576.0)} MB)" + if (b.current) ", latest" else ", kept from before"
 }
 
 @Composable
-private fun PassDialog(title: String, body: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
+private fun PassDialog(title: String, body: String, onDismiss: () -> Unit, extra: @Composable () -> Unit = {}, onOk: (String) -> Unit) {
     var p by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -154,6 +202,7 @@ private fun PassDialog(title: String, body: String, onDismiss: () -> Unit, onOk:
         text = {
             Column {
                 Text(body, fontSize = 13.sp)
+                extra()
                 OutlinedTextField(p, { p = it }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     label = { Text("Passphrase") }, modifier = Modifier.padding(top = 8.dp))
             }

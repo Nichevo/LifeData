@@ -32,7 +32,7 @@ class RollupsTest {
         assertEquals(1 * hour, shopping["Supermarkets"]!!.ms)
         assertEquals(2 * hour, shopping["Hardware"]!!.ms)
 
-        assertEquals(mapOf(100L to hour), r.placeTotals(entries, LocalDate.parse("2026-12-12"), Period.WEEK, 8))
+        assertEquals(listOf(DrillPlace(100, hour, 1)), r.drill(entries, LocalDate.parse("2026-12-12"), Period.WEEK, 8, Long.MAX_VALUE).places)
     }
 
     @Test

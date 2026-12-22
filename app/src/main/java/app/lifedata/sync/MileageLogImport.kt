@@ -13,6 +13,7 @@ import app.lifedata.core.MileageLog
 import app.lifedata.core.TravelMode
 import app.lifedata.data.PointEntity
 import app.lifedata.data.TripEntity
+import app.lifedata.data.dataLock
 import com.dropbox.core.v2.DbxClientV2
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
@@ -45,7 +46,7 @@ class MileageLogImport(private val context: Context) {
 
         val db = app.db
         val existing = db.trips().fromSource(SOURCE).filter { it.externalId != null }.associateBy { it.externalId!! }
-        val plan = MileageLog.plan(manifest, existing.mapValues { it.value.revision.orEmpty() })
+        val plan = MileageLog.plan(manifest, existing.mapValues { it.value.revision.orEmpty() }, skip = db.removed().externalIds().toSet())
 
         var added = 0; var updated = 0; var skipped = 0
         for (entry in plan.fetch) {
@@ -57,8 +58,10 @@ class MileageLogImport(private val context: Context) {
         }
         for (r in plan.remove) {
             val old = existing[r.id] ?: continue
-            db.trips().delete(old.id)
-            db.points().deleteSourceBetween(SOURCE, old.startMs, old.endMs)
+            dataLock.withLock {
+                db.trips().delete(old.id)
+                db.points().deleteSourceBetween(SOURCE, old.startMs, old.endMs)
+            }
         }
         val parts = listOfNotNull(
             "$added new".takeIf { added > 0 }, "$updated updated".takeIf { updated > 0 },
@@ -73,7 +76,7 @@ class MileageLogImport(private val context: Context) {
      * Earlier builds could import the same trip more than once when two checks ran together.
      * Keep one copy of each, and re-read it so its route is stored exactly once.
      */
-    private suspend fun removeDuplicates() {
+    private suspend fun removeDuplicates() = dataLock.withLock {
         val db = app.db
         db.trips().fromSource(SOURCE).filter { it.externalId != null }.groupBy { it.externalId!! }.values.filter { it.size > 1 }.forEach { copies ->
             val keep = copies.minByOrNull { it.id }!!
@@ -83,8 +86,10 @@ class MileageLogImport(private val context: Context) {
         }
     }
 
-    private suspend fun upsert(t: MileageLog.Trip, details: String, old: TripEntity?) {
+    private suspend fun upsert(t: MileageLog.Trip, details: String, old: TripEntity?) = dataLock.withLock {
         val db = app.db
+        // Deleted while its file was being read.
+        if (t.id in db.removed().externalIds()) return@withLock
         val distanceM = (t.distanceKm ?: 0.0) * 1000
         val title = t.title?.takeIf { !it.startsWith("Trip ") } ?: listOfNotNull(t.startPlace, t.endPlace).takeIf { it.isNotEmpty() }?.joinToString(" → ")
         val row = TripEntity(
@@ -99,7 +104,7 @@ class MileageLogImport(private val context: Context) {
         // trips and any brief "visits" (traffic lights, queues) inside it.
         db.trips().betweenNow(t.startMs, t.endMs).filter { it.source == "auto" }.forEach { db.trips().delete(it.id) }
         db.visits().betweenNow(t.startMs, t.endMs)
-            .filter { !it.locked && it.source == "auto" && it.startMs >= t.startMs - 60_000 && it.endMs <= t.endMs + 60_000 }
+            .filter { !it.isKept && it.startMs >= t.startMs - 60_000 && it.endMs <= t.endMs + 60_000 }
             .forEach { db.visits().delete(it.id) }
         if (t.track.isNotEmpty()) db.points().insertAll(t.track.map {
             PointEntity(timeMs = it.timeMs, lat = it.lat, lon = it.lon, accuracyM = it.accuracyM ?: 10f, speedMps = it.speedMps, source = SOURCE, altitudeM = it.altM)
@@ -126,7 +131,7 @@ class MileageLogImport(private val context: Context) {
     }
 
     companion object {
-        const val SOURCE = "mileagelog"
+        const val SOURCE = TripEntity.MILEAGE
         private val lock = kotlinx.coroutines.sync.Mutex()
     }
 }

@@ -24,10 +24,10 @@ import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.expressions.Expression
 
-/** A pin on the map: a visit or place, drawn as a coloured dot. */
 /** A photo shown on the map where it was taken. */
 data class MapPhoto(val lat: Double, val lon: Double, val badge: android.graphics.Bitmap)
 
+/** A pin on the map: a visit or place, drawn as a coloured dot. */
 data class MapPin(val lat: Double, val lon: Double, val colorArgb: Long, val highlight: Boolean = false)
 
 private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
@@ -51,7 +51,11 @@ fun DayMap(
     onPhotoTap: ((Int) -> Unit)? = null,
     /** Heatmap hexagons: corners and a fill colour each. Drawn see-through so the map shows. */
     hexes: List<Pair<List<Pair<Double, Double>>, Long>> = emptyList(),
+    /** What the map is showing, such as the day. Once you've moved the map it only zooms to fit again when this changes. */
+    fitKey: Any? = null,
 ) {
+    val moved = remember { booleanArrayOf(false) }
+    val lastKey = remember { arrayOf(fitKey) }
     val tapHolder = remember { arrayOfNulls<((Double, Double) -> Unit)>(1) }
     tapHolder[0] = onTap
     val photoTap = remember { arrayOfNulls<((Int) -> Unit)>(1) }
@@ -78,7 +82,15 @@ fun DayMap(
             mapView.onPause(); mapView.onStop(); mapView.onDestroy()
         }
     }
+    remember(mapView) {
+        mapView.getMapAsync { map ->
+            map.addOnCameraMoveStartedListener { reason ->
+                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) moved[0] = true
+            }
+        }
+    }
     AndroidView(factory = { mapView }, modifier = modifier, update = { view ->
+        if (lastKey[0] != fitKey) { lastKey[0] = fitKey; moved[0] = false }
         view.getMapAsync { map ->
             map.uiSettings.isRotateGesturesEnabled = false
             map.uiSettings.isScrollGesturesEnabled = interactive
@@ -94,7 +106,7 @@ fun DayMap(
                 }
             }
             // While drawing, keep the view where you put it instead of re-zooming on every tap.
-            val fit = onTap == null || !fitted[0]
+            val fit = if (onTap == null) !moved[0] else !fitted[0]
             val style = map.style
             if (style != null && style.isFullyLoaded) { draw(map, style, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit, photos, hexes); fitted[0] = true }
             else map.setStyle(Style.Builder().fromUri(STYLE_URL)) { s -> draw(map, s, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit, photos, hexes); fitted[0] = true }

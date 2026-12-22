@@ -60,6 +60,13 @@ object Area {
         }
     }
 
+    /**
+     * True when [points] clearly go outside the border, not just wobble over its edge: at least
+     * two fixes more than 40 m out, beyond their own inaccuracy.
+     */
+    fun leaves(poly: List<Pair<Double, Double>>, points: List<GeoPoint>): Boolean =
+        points.count { !contains(poly, it.lat, it.lon) && distanceToEdgeM(poly, it.lat, it.lon) > 40 + it.accuracyM } >= 2
+
     fun sizeM2(poly: List<Pair<Double, Double>>): Double {
         val pts = xy(poly, poly.first().first)
         return Math.abs(pts.indices.sumOf { i -> val (x1, y1) = pts[i]; val (x2, y2) = pts[(i + 1) % pts.size]; x1 * y2 - x2 * y1 }) / 2

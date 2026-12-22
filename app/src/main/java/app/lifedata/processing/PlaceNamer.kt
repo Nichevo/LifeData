@@ -3,7 +3,6 @@ package app.lifedata.processing
 import android.content.Context
 import android.location.Geocoder
 import android.os.Build
-import app.lifedata.core.CategoryTree
 import app.lifedata.core.OsmCategories
 import app.lifedata.data.PlaceEntity
 import app.lifedata.data.Repository
@@ -41,21 +40,19 @@ class PlaceNamer(private val context: Context, private val repo: Repository) {
         val osmType = osm?.optString("type")?.takeIf { it.isNotBlank() }
         val address = osm?.optJSONObject("address")?.let { shortAddress(it) } ?: androidAddress(p.lat, p.lon)
 
-        val stillUnnamed = p.name.startsWith("Place near ")
-        val newName = if (stillUnnamed) osmName ?: address ?: p.name else p.name
-
-        var category = p.categoryId
-        if (!p.categoryUserSet && (category == null || category == CategoryTree.OTHER_ID)) {
-            OsmCategories.pathFor(osmClass, osmType)?.let { path -> repo.ensurePath(path)?.let { category = it } }
-        }
         val addr = osm?.optJSONObject("address")
         val city = addr?.let { a -> listOf("city", "town", "village", "hamlet", "county").map { a.optString(it) }.firstOrNull { it.isNotBlank() } }
         val country = addr?.optString("country")?.takeIf { it.isNotBlank() }
-        if (osm == null && p.osmType != null) return // lookup failed; try again next time
-        repo.db.places().update(
-            p.copy(name = newName, categoryId = category, osmType = listOfNotNull(osmClass, osmType).joinToString("/").ifEmpty { "none" },
-                city = city ?: p.city ?: "", country = country ?: p.country ?: "")
-        )
+        if (osm == null) {
+            // The lookup failed, so what kind of place it is stays open and is tried again next
+            // time. An address from the phone is still better than coordinates.
+            if (address != null) repo.fillPlace(p.id, address, null, null, null, null)
+            return
+        }
+        // You may have named or filed the place while this was waiting for an answer, so only
+        // what's still open is filled in.
+        repo.fillPlace(p.id, osmName ?: address, OsmCategories.pathFor(osmClass, osmType),
+            listOfNotNull(osmClass, osmType).joinToString("/").ifEmpty { "none" }, city, country)
     }
 
     private fun nominatim(lat: Double, lon: Double): JSONObject? {

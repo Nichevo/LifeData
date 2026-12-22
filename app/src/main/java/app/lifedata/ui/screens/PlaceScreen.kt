@@ -99,7 +99,7 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea
                         Text("Private zone", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         Text("Time is recorded, but the location is never exported or synced", color = Quiet, fontSize = 12.5.sp)
                     }
-                    Switch(place.isPrivate, { vm.io { vm.repo.updatePlace(place.copy(isPrivate = it)) } })
+                    Switch(place.isPrivate, { vm.io { vm.repo.setPlacePrivate(place, it) } })
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -141,7 +141,7 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea
     }
 
     if (pickingPlaceCat) CategoryPickerDialog(tree, "Category for ${place.name}",
-        onPick = { vm.io { vm.repo.updatePlace(place.copy(categoryId = it.id, categoryUserSet = true)) }; pickingPlaceCat = false },
+        onPick = { vm.io { vm.repo.setPlaceCategory(place, it.id) }; pickingPlaceCat = false },
         onDismiss = { pickingPlaceCat = false })
     pickingVisit?.let { v ->
         CategoryPickerDialog(tree, "Reclassify this visit only",

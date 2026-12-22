@@ -24,6 +24,12 @@ data class CategoryTotal(
     val deltaMs: Long get() = ms - previousMs
 }
 
+data class DrillPlace(val placeId: Long, val ms: Long, val visits: Int)
+
+data class Drill(val groups: List<CategoryTotal>, val places: List<DrillPlace>, val travelMs: Long) {
+    val totalMs: Long get() = groups.sumOf { it.ms } + places.sumOf { it.ms } + travelMs
+}
+
 /**
  * Rolls raw time entries up into day/week/month/year totals, compares them with the
  * previous period, and builds the history used by the "how it changed" charts.
@@ -90,13 +96,17 @@ class Rollups(
         }.sortedByDescending { it.ms }
     }
 
-    /** Time per place inside a category (or group) for one period; the last drill-down level. */
-    fun placeTotals(entries: List<TimeEntry>, date: LocalDate, period: Period, categoryId: Long): Map<Long, Long> {
+    /**
+     * One level of drill-down. Every bit of time in the category is counted once: in the group
+     * that holds it, at a place filed directly here, or as travel (which has no place).
+     */
+    fun drill(entries: List<TimeEntry>, date: LocalDate, period: Period, categoryId: Long, upToMs: Long): Drill {
         val r = rangeContaining(date, period)
-        return entries.filter { it.placeId != null && tree.isWithin(it.categoryId, categoryId) }
-            .groupBy { it.placeId!! }
-            .mapValues { (_, list) -> list.sumOf { overlapMs(it, r) } }
-            .filterValues { it > 0 }
+        val s = r.startMs(zone); val e = minOf(upToMs, r.endMs(zone))
+        val here = entries.filter { it.categoryId == categoryId && clipMs(it, s, e) > 0 }
+        val places = here.filter { it.placeId != null }.groupBy { it.placeId!! }
+            .map { (id, v) -> DrillPlace(id, v.sumOf { clipMs(it, s, e) }, v.size) }.sortedByDescending { it.ms }
+        return Drill(totals(entries, date, period, parentId = categoryId, upToMs = upToMs), places, here.filter { it.placeId == null }.sumOf { clipMs(it, s, e) })
     }
 
     /** The last [count] periods' totals for one category, oldest first. */

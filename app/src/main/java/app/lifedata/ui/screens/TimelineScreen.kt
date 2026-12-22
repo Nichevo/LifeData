@@ -35,8 +35,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lifedata.core.VisitTimes
 import app.lifedata.data.TripEntity
 import app.lifedata.data.VisitEntity
+import app.lifedata.processing.DayProcessor
 import app.lifedata.ui.CategoryPickerDialog
 import app.lifedata.ui.DayMap
 import app.lifedata.ui.MapPin
@@ -85,10 +87,11 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
             // Only draw where you were moving: GPS wobbles while you sit still and would look like wandering.
             route = emptyList(),
             routes = trips.map { t ->
-                points.filter { pt -> pt.accuracyM <= 100 && pt.timeMs in t.startMs..t.endMs }.map { it.lat to it.lon } to modeColor(modeOf(t.mode))
+                t.track(points).filter { it.accuracyM <= 100 }.map { it.lat to it.lon } to modeColor(modeOf(t.mode))
             },
             pins = pins,
             modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp)),
+            fitKey = day,
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = { addPlace = true }) { Text("+ Add a missed visit") }
@@ -165,7 +168,9 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                     Text("Category: ${tree.path(vm.categoryOf(v)).joinToString(" › ") { it.name }}")
                     val before = trips.lastOrNull { it.endMs in (v.startMs - 5 * 60_000)..(v.startMs + 5 * 60_000) }
                     val after = trips.firstOrNull { it.startMs in (v.endMs - 5 * 60_000)..(v.endMs + 5 * 60_000) }
-                    if (before != null && after != null && before.id != after.id && before.source != "mileagelog" && after.source != "mileagelog") {
+                    // Only a short stop can be a pause; joining across a longer one would lose a real visit.
+                    val short = before != null && after != null && after.startMs - before.endMs <= DayProcessor.JOIN_GAP_MS
+                    if (short && before != null && after != null && before.id != after.id && before.source != "mileagelog" && after.source != "mileagelog") {
                         OutlinedButton(onClick = { vm.io { vm.repo.joinTrips(before, after) }; selected = null }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
                             Text("Just a pause? Join the ${modeName(modeOf(before.mode)).lowercase()} either side")
                         }
@@ -176,7 +181,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                         Text((if (zones.isEmpty()) "On site: " else "Elsewhere on site: ") + Fmt.duration(r.elsewhereMs))
                         if (r.walks.isNotEmpty()) Text("Walking around: ${r.walks.size} walks, ${Fmt.distance(r.walkM)}, ${Fmt.duration(r.walkMs)}", color = Color(0xFF2E9E5B))
                     }
-                    if (v.locked) Text("Edited by you, so automatic processing leaves it alone.", color = Quiet, fontSize = 12.sp)
+                    if (v.locked) Text("Edited by you, so automatic processing keeps your changes.", color = Quiet, fontSize = 12.sp)
                     v.note?.let { Text("“$it”", Modifier.padding(top = 6.dp), color = Ink, fontSize = 14.sp) }
                     app.lifedata.connect.VisitHappenings(v.startMs, v.endMs)
                     app.lifedata.ui.VisitPhotos(v.startMs, v.endMs)
@@ -194,19 +199,19 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                 }
             },
             confirmButton = { TextButton(onClick = { picking = v; selected = null }) { Text("Reclassify") } },
-            dismissButton = { TextButton(onClick = { vm.io { vm.repo.deleteVisit(v) }; selected = null }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { vm.deleteVisit(v); selected = null }) { Text("Delete") } },
         )
     }
     picking?.let { v ->
         CategoryPickerDialog(tree, "Reclassify this visit", onPick = { vm.io { vm.repo.reclassifyVisit(v, it.id) }; picking = null }, onDismiss = { picking = null })
     }
     editingTimes?.let { v ->
-        TimeRangeDialog("Edit times", day, v.startMs, v.endMs, vm.zone,
+        TimeRangeDialog("Edit times", v.startMs, v.endMs, vm.zone, { s, e -> VisitTimes.edited(v.startMs, v.endMs, s, e, vm.zone) },
             onSave = { s, e -> vm.io { vm.repo.setVisitTimes(v, s, e) }; editingTimes = null },
             onDismiss = { editingTimes = null })
     }
     splitting?.let { v ->
-        SplitDialog(day, v.startMs, v.endMs, vm.zone,
+        SplitDialog(v.startMs, v.endMs, vm.zone,
             onSplit = { at -> vm.io { vm.repo.splitVisit(v, at) }; splitting = null },
             onDismiss = { splitting = null })
     }
@@ -239,8 +244,10 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
         )
     }
     addAt?.let { p ->
-        val noon = vm.startOf(day) + 12 * 3_600_000L
-        TimeRangeDialog("Add a visit to ${p.name}", day, noon, noon + 3_600_000L, vm.zone,
+        // Midday, or the last hour when it isn't that late yet today.
+        val now = System.currentTimeMillis()
+        val from = remember(p.id, day) { minOf(day.atTime(12, 0).atZone(vm.zone).toInstant().toEpochMilli(), maxOf(now - 3_600_000L, vm.startOf(day))) }
+        TimeRangeDialog("Add a visit to ${p.name}", from, from + 3_600_000L, vm.zone, { s, e -> VisitTimes.added(day, s, e, vm.zone) },
             onSave = { s, e -> vm.io { vm.repo.addManualVisit(p.id, s, e) }; addAt = null },
             onDismiss = { addAt = null })
     }
