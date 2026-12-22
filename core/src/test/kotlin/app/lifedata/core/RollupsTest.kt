@@ -45,9 +45,9 @@ class RollupsTest {
     @Test
     fun `history returns oldest first`() {
         val entries = listOf(e("2026-10-05", 9, 10, 4), e("2026-12-01", 9, 12, 4))
-        val h = r.history(entries, LocalDate.parse("2026-12-12"), Period.MONTH, 4, count = 3)
-        assertEquals(listOf(1 * hour, 0L, 3 * hour), h.map { it.second })
-        assertEquals(LocalDate.parse("2026-10-01"), h.first().first.start)
+        val h = r.bars(entries, LocalDate.parse("2026-12-12"), Period.MONTH, count = 3)
+        assertEquals(listOf(1 * hour, 0L, 3 * hour), h.map { it.ms })
+        assertEquals(LocalDate.parse("2026-10-01"), h.first().range.start)
     }
 
     @Test

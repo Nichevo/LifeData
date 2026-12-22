@@ -43,11 +43,12 @@ import app.lifedata.ui.Line
 import app.lifedata.ui.MainViewModel
 import app.lifedata.ui.Quiet
 import java.time.Instant
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-/** Search every place you've been, with all-time totals. */
+/** Search every place you've been, with all-time totals, and the notes you've made there. */
 @Composable
-fun PlacesScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onBack: () -> Unit) {
+fun PlacesScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onDay: (LocalDate) -> Unit, onBack: () -> Unit) {
     val places by vm.places.collectAsState()
     val entries by vm.entries.collectAsState()
     val tree by vm.tree.collectAsState()
@@ -77,6 +78,9 @@ fun PlacesScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onBack: () -> Unit)
                 else -> list.sortedByDescending { it.lastMs }
             }
         }
+    val notes by vm.notes.collectAsState()
+    val names = places.associate { it.id to it.name }
+    val foundNotes = if (words.isEmpty()) emptyList() else notes.filter { v -> "${v.note} ${names[v.placeId]}".lowercase().let { text -> words.all { it in text } } && words.any { it in v.note.orEmpty().lowercase() } }
     val dayFmt = DateTimeFormatter.ofPattern("d MMM yyyy")
 
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
@@ -85,7 +89,7 @@ fun PlacesScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onBack: () -> Unit)
         Text("${rows.size} places, ${Fmt.duration(rows.sumOf { it.totalMs })} recorded", color = Quiet, fontSize = 13.sp)
         OutlinedTextField(
             query, { query = it }, singleLine = true,
-            label = { Text("Search by name, category or town") },
+            label = { Text("Search by name, category, town or note") },
             leadingIcon = { Icon(Icons.Filled.Search, null) },
             modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
         )
@@ -95,9 +99,17 @@ fun PlacesScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onBack: () -> Unit)
                 SegmentedButton(selected = sort == i, onClick = { sort = i }, shape = SegmentedButtonDefaults.itemShape(i, sorts.size)) { Text(label) }
             }
         }
-        if (shown.isEmpty()) Text(if (rows.isEmpty()) "No places recorded yet." else "Nothing matches \"$query\".", color = Quiet)
+        if (shown.isEmpty() && foundNotes.isEmpty()) Text(if (rows.isEmpty()) "No places recorded yet." else "Nothing matches \"$query\".", color = Quiet)
         Card {
             LazyColumn {
+                items(foundNotes, key = { "note-${it.id}" }) { v ->
+                    val at = Instant.ofEpochMilli(v.startMs).atZone(vm.zone)
+                    Column(Modifier.fillMaxWidth().clickable { onDay(at.toLocalDate()) }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                        Text("“${v.note}”", color = Ink, fontSize = 14.sp, maxLines = 3)
+                        Text("Note · ${names[v.placeId] ?: "Unknown place"} · ${dayFmt.format(at)}", color = Quiet, fontSize = 12.sp)
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+                }
                 items(shown, key = { it.id }) { r ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { onPlace(r.id) }.padding(horizontal = 14.dp, vertical = 8.dp),

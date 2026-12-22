@@ -122,8 +122,8 @@ fun SyncSection(vm: MainViewModel, refreshKey: Int) {
     SectionLabel("Backup")
     Card {
         Text(
-            if (hasPass) "Encrypted backups are on. You'll need your passphrase to restore on a new phone."
-            else "Set a passphrase to include an encrypted copy of everything in each Dropbox sync. Without it, no one can read the backup, including Dropbox.",
+            if (hasPass) "Encrypted backups are on, with a copy kept from each of the last 7 days and 6 months. You'll need your passphrase to restore on a new phone."
+            else "Set a passphrase to include an encrypted copy of everything in each Dropbox sync. A copy from each of the last 7 days and 6 months is kept too. Without the passphrase, no one can read the backup, including Dropbox.",
             Modifier.padding(14.dp), color = Ink, fontSize = 14.sp,
         )
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -149,9 +149,9 @@ fun SyncSection(vm: MainViewModel, refreshKey: Int) {
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("App lock", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text(if (canLock) "Fingerprint, face or screen lock to open LifeData" else "Set up a screen lock on your phone first", color = Quiet, fontSize = 12.5.sp)
+                Text(if (canLock) "Fingerprint, face or screen lock to open LifeData. Also hides it in the recent apps view" else "Set up a screen lock on your phone first", color = Quiet, fontSize = 12.5.sp)
             }
-            Switch(lock, { lock = it; prefs.appLock = it }, enabled = canLock)
+            Switch(lock, { lock = it; prefs.appLock = it; (context as? app.lifedata.ui.MainActivity)?.hidePreview() }, enabled = canLock)
         }
     }
 
@@ -190,7 +190,7 @@ fun SyncSection(vm: MainViewModel, refreshKey: Int) {
 
 private fun describe(b: DropboxSync.Backup, zone: ZoneId): String {
     val day = DateTimeFormatter.ofPattern("d MMM yyyy").format(Instant.ofEpochMilli(b.savedMs).atZone(zone))
-    return "$day, ${Fmt.clock(b.savedMs, zone)} (${"%.1f".format(b.sizeBytes / 1_048_576.0)} MB)" + if (b.current) ", latest" else ", kept from before"
+    return "$day, ${Fmt.clock(b.savedMs, zone)} (${"%.1f".format(b.sizeBytes / 1_048_576.0)} MB)" + when { b.current -> ", latest"; b.setAside -> ", from another phone or install"; else -> "" }
 }
 
 @Composable

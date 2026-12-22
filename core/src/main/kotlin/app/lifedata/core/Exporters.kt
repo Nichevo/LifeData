@@ -13,12 +13,14 @@ data class ExportRow(
     val distanceM: Double?,
     val lat: Double?,
     val lon: Double?,
+    /** Your own note about a visit. */
+    val note: String? = null,
 )
 
 /** Plain, open formats so the data can be used anywhere. */
 object Exporters {
     fun csv(rows: List<ExportRow>): String = buildString {
-        appendLine("kind,start_utc,end_utc,duration_min,place,category,mode,distance_m,lat,lon")
+        appendLine("kind,start_utc,end_utc,duration_min,place,category,mode,distance_m,lat,lon,note")
         for (r in rows) {
             appendLine(
                 listOf(
@@ -32,6 +34,7 @@ object Exporters {
                     r.distanceM?.let { "%.0f".format(it) }.orEmpty(),
                     r.lat?.toString().orEmpty(),
                     r.lon?.toString().orEmpty(),
+                    r.note.orEmpty(),
                 ).joinToString(",") { csvCell(it) }
             )
         }
@@ -45,6 +48,7 @@ object Exporters {
                 "end" to Instant.ofEpochMilli(r.endMs).toString(),
                 "place" to r.placeName,
                 "category" to r.categoryPath,
+                "note" to r.note,
             ).filter { it.second != null }
                 .joinToString(",") { (k, v) -> "\"$k\":\"${jsonEscape(v!!)}\"" }
             """{"type":"Feature","geometry":{"type":"Point","coordinates":[${r.lon},${r.lat}]},"properties":{$props}}"""
@@ -64,7 +68,7 @@ object Exporters {
     }
 
     private fun csvCell(s: String) =
-        if (s.any { it == ',' || it == '"' || it == '\n' }) "\"" + s.replace("\"", "\"\"") + "\"" else s
+        if (s.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) "\"" + s.replace("\"", "\"\"") + "\"" else s
 
     private fun jsonEscape(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
     private fun xmlEscape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

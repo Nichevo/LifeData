@@ -18,6 +18,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,6 +30,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,17 +39,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lifedata.core.Geo
+import app.lifedata.core.Period
 import app.lifedata.data.VisitEntity
 import app.lifedata.ui.Card
 import app.lifedata.ui.CategoryPickerDialog
 import app.lifedata.ui.DayMap
 import app.lifedata.ui.MapPin
 import app.lifedata.ui.Fmt
+import app.lifedata.ui.HistoryChart
 import app.lifedata.ui.Ink
 import app.lifedata.ui.MainViewModel
 import app.lifedata.ui.Quiet
 import app.lifedata.ui.SectionLabel
 import app.lifedata.ui.TotalRow
+import app.lifedata.ui.barsAround
+import app.lifedata.ui.names
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 
@@ -107,6 +115,7 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea
                 Stat(Fmt.duration(thisMonth.sumOf { it.endMs - it.startMs }), "total this month", Modifier.weight(1f))
                 Stat("${visits.size}", "visits ever", Modifier.weight(1f))
             }
+            PlaceHistory(vm, place, place.categoryId?.let { tree.byId[it]?.colorArgb } ?: 0xFF9AA0A6)
             app.lifedata.core.PlaceStatsCalc.of(visits.map { it.startMs to it.endMs }, vm.zone)?.let { st ->
                 val longDay = DateTimeFormatter.ofPattern("d MMM yyyy")
                 fun day(ms: Long) = longDay.format(Instant.ofEpochMilli(ms).atZone(vm.zone))
@@ -130,7 +139,7 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(dayFmt.format(Instant.ofEpochMilli(v.startMs).atZone(vm.zone)) + ", " + Fmt.clock(v.startMs, vm.zone) + " to " + Fmt.clock(v.endMs, vm.zone), color = Ink, fontSize = 14.sp)
+                    Text(dayFmt.format(Instant.ofEpochMilli(v.startMs).atZone(Fmt.placeZone(place.zone, v.startMs, vm.zone) ?: vm.zone)) + ", " + Fmt.clocks(v.startMs, v.endMs, place.zone, vm.zone), color = Ink, fontSize = 14.sp)
                     v.note?.let { Text(it, color = Ink, fontSize = 12.5.sp) }
                     v.categoryOverrideId?.let { Text("Filed under " + tree.path(it).joinToString(" › ") { n -> n.name }, color = Quiet, fontSize = 12.sp) }
                 }
@@ -169,6 +178,31 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea
             confirmButton = {},
             dismissButton = { TextButton(onClick = { merging = false }) { Text("Cancel") } },
         )
+    }
+}
+
+/** Time or visits here, month by month. */
+@Composable
+private fun PlaceHistory(vm: MainViewModel, place: app.lifedata.data.PlaceEntity, colorArgb: Long) {
+    val entries by vm.entries.collectAsState()
+    val rollups by vm.rollups.collectAsState()
+    var byVisits by rememberSaveable { mutableStateOf(true) }
+    val today = java.time.LocalDate.now(vm.zone)
+    var day by rememberSaveable { mutableStateOf<Long?>(null) }
+    val date = day?.let(java.time.LocalDate::ofEpochDay) ?: today
+    val bars = rollups.barsAround(entries.filter { it.placeId == place.id }, date, today, Period.MONTH)
+    val names = rollups.names(Period.MONTH, date, today)
+    Card(Modifier.padding(top = 12.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            HistoryChart(if (byVisits) "Visits per month" else "Time per month", bars, date, today, Period.MONTH, rollups, Fmt.color(colorArgb), byVisits) { day = it.toEpochDay() }
+            bars.firstOrNull { date >= it.range.start && date < it.range.endExclusive }?.let {
+                Text("${if (names.isCurrent) names.ago else names.title}: ${it.visits} ${if (it.visits == 1) "visit" else "visits"}, ${Fmt.duration(it.ms)}", Modifier.padding(vertical = 8.dp), color = Ink, fontSize = 14.sp)
+            }
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                SegmentedButton(selected = !byVisits, onClick = { byVisits = false }, shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("Time") }
+                SegmentedButton(selected = byVisits, onClick = { byVisits = true }, shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("Visits") }
+            }
+        }
     }
 }
 

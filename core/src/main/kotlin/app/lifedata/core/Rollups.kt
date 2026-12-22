@@ -24,6 +24,9 @@ data class CategoryTotal(
     val deltaMs: Long get() = ms - previousMs
 }
 
+/** One bar of a history chart: time spent, and visits that began, in one period. */
+data class HistoryBar(val range: PeriodRange, val ms: Long, val visits: Int)
+
 data class DrillPlace(val placeId: Long, val ms: Long, val visits: Int)
 
 data class Drill(val groups: List<CategoryTotal>, val places: List<DrillPlace>, val travelMs: Long) {
@@ -59,6 +62,12 @@ class Rollups(
     fun previous(range: PeriodRange, period: Period): PeriodRange =
         rangeContaining(range.start.minusDays(1), period)
 
+    /** The day to look at to be [steps] periods after (or, below zero, before) the one [date] is in. */
+    fun step(date: LocalDate, period: Period, steps: Long): LocalDate {
+        val s = rangeContaining(date, period).start
+        return when (period) { Period.DAY -> s.plusDays(steps); Period.WEEK -> s.plusWeeks(steps); Period.MONTH -> s.plusMonths(steps); Period.YEAR -> s.plusYears(steps) }
+    }
+
     /** Milliseconds of [entry] that fall inside [range]. Entries crossing a boundary are split. */
     fun overlapMs(entry: TimeEntry, range: PeriodRange): Long {
         val s = maxOf(entry.startMs, range.startMs(zone))
@@ -70,7 +79,8 @@ class Rollups(
      * Totals for the children of [parentId] (or the top-level categories when null).
      * Time recorded against a deeper group counts toward the child that contains it.
      * [upTo] caps the current period at "now", and the previous period is capped at
-     * the same offset so a part-finished week is compared fairly.
+     * the same offset so a part-finished week is compared fairly. A finished period is compared
+     * with all of the one before, even when that was a longer month.
      */
     fun totals(
         entries: List<TimeEntry>,
@@ -83,7 +93,7 @@ class Rollups(
         val prev = previous(cur, period)
         val curEnd = upToMs?.coerceAtMost(cur.endMs(zone)) ?: cur.endMs(zone)
         val elapsed = curEnd - cur.startMs(zone)
-        val prevEnd = (prev.startMs(zone) + elapsed).coerceAtMost(prev.endMs(zone))
+        val prevEnd = if (curEnd == cur.endMs(zone)) prev.endMs(zone) else (prev.startMs(zone) + elapsed).coerceAtMost(prev.endMs(zone))
 
         val nodes = if (parentId == null) tree.roots() else tree.childrenOf(parentId)
         return nodes.map { node ->
@@ -109,17 +119,13 @@ class Rollups(
         return Drill(totals(entries, date, period, parentId = categoryId, upToMs = upToMs), places, here.filter { it.placeId == null }.sumOf { clipMs(it, s, e) })
     }
 
-    /** The last [count] periods' totals for one category, oldest first. */
-    fun history(entries: List<TimeEntry>, date: LocalDate, period: Period, categoryId: Long, count: Int): List<Pair<PeriodRange, Long>> {
-        val inCat = entries.filter { tree.isWithin(it.categoryId, categoryId) }
-        val out = ArrayList<Pair<PeriodRange, Long>>(count)
-        var r = rangeContaining(date, period)
-        repeat(count) {
-            out += r to inCat.sumOf { overlapMs(it, r) }
-            r = previous(r, period)
+    /** The [count] periods up to and including the one [date] is in, oldest first, for any entries: a category's, a group's or a place's. */
+    fun bars(mine: List<TimeEntry>, date: LocalDate, period: Period, count: Int): List<HistoryBar> =
+        (count - 1 downTo 0).map { back ->
+            val r = rangeContaining(step(date, period, -back.toLong()), period)
+            val s = r.startMs(zone); val e = r.endMs(zone)
+            HistoryBar(r, mine.sumOf { clipMs(it, s, e) }, mine.count { it.startMs in s until e })
         }
-        return out.reversed()
-    }
 
     private fun clipMs(e: TimeEntry, start: Long, end: Long) =
         (minOf(e.endMs, end) - maxOf(e.startMs, start)).coerceAtLeast(0)

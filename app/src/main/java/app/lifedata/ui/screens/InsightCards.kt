@@ -47,6 +47,7 @@ import app.lifedata.ui.Ink
 import app.lifedata.ui.MainViewModel
 import app.lifedata.ui.Quiet
 import app.lifedata.ui.SectionLabel
+import app.lifedata.ui.names
 import java.time.LocalDate
 
 fun modeName(m: TravelMode) = when (m) {
@@ -178,26 +179,27 @@ private fun AddGoalDialog(vm: MainViewModel, onDone: () -> Unit) {
 }
 
 @Composable
-fun TravelCard(vm: MainViewModel, period: Period) {
+fun TravelCard(vm: MainViewModel, period: Period, date: LocalDate) {
     val trips by vm.trips.collectAsState()
     val entries by vm.entries.collectAsState()
     val places by vm.places.collectAsState()
     val rollups by vm.rollups.collectAsState()
     val today = LocalDate.now(vm.zone)
     val now = System.currentTimeMillis()
-    val cur = rollups.rangeContaining(today, period)
+    val names = rollups.names(period, date, today)
+    val cur = rollups.rangeContaining(date, period)
     val prev = rollups.previous(cur, period)
     val curEnd = minOf(now, cur.endMs(vm.zone))
-    val elapsed = curEnd - cur.startMs(vm.zone)
-    val modes = TravelStats.byMode(trips, cur.startMs(vm.zone) to curEnd, prev.startMs(vm.zone) to prev.startMs(vm.zone) + elapsed)
+    // A finished period is compared with all of the one before.
+    val prevEnd = if (names.isCurrent) prev.startMs(vm.zone) + curEnd - cur.startMs(vm.zone) else prev.endMs(vm.zone)
+    val modes = TravelStats.byMode(trips, cur.startMs(vm.zone) to curEnd, prev.startMs(vm.zone) to prevEnd)
     val placeIds = entries.filter { it.placeId != null && it.endMs > cur.startMs(vm.zone) && it.startMs < curEnd }.map { it.placeId!! }.toSet()
     val visited = places.filter { it.id in placeIds }
     val towns = visited.mapNotNull { it.city?.takeIf { c -> c.isNotBlank() } }.toSet()
     val countries = visited.mapNotNull { it.country?.takeIf { c -> c.isNotBlank() } }.toSet()
-    val prevName = when (period) { Period.WEEK -> "last week"; Period.MONTH -> "last month"; Period.YEAR -> "last year"; else -> "yesterday" }
     val longest = trips.filter { it.startMs >= cur.startMs(vm.zone) && it.startMs < curEnd }.maxByOrNull { it.distanceM }
 
-    SectionLabel("Travel this ${period.name.lowercase()}")
+    SectionLabel("Travel ${names.during}")
     Card {
         if (modes.isEmpty()) Text("No trips recorded yet.", Modifier.padding(14.dp), color = Quiet)
         modes.forEach { m ->
@@ -221,6 +223,6 @@ fun TravelCard(vm: MainViewModel, period: Period) {
         }
         if (extra.isNotEmpty()) Text(extra.joinToString(" · ").replaceFirstChar { it.uppercase() }, Modifier.padding(horizontal = 14.dp, vertical = 8.dp), color = Quiet, fontSize = 13.sp)
         if (towns.isNotEmpty()) Text(towns.sorted().joinToString(", "), Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp), color = Ink, fontSize = 13.sp)
-        Text("Change compared with the same point $prevName", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Quiet, fontSize = 12.sp)
+        Text("Change compared with ${names.comparedWith}", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Quiet, fontSize = 12.sp)
     }
 }

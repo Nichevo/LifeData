@@ -4,6 +4,7 @@ import android.app.Application
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import app.lifedata.data.AppDatabase
+import app.lifedata.data.PlaceEntity
 import app.lifedata.data.VisitEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
@@ -18,11 +19,37 @@ import kotlin.test.assertEquals
 class UpgradeTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
 
+    /** Takes out what version 10 added: outages, and each place's time zone. */
+    private fun withoutVersion10(old: SQLiteDatabase) {
+        old.execSQL("DROP TABLE outages")
+        old.execSQL("DROP TABLE places")
+        old.execSQL("CREATE TABLE places (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, radiusM REAL NOT NULL, categoryId INTEGER, googlePlaceId TEXT, isPrivate INTEGER NOT NULL, categoryUserSet INTEGER NOT NULL, osmType TEXT, city TEXT, country TEXT, area TEXT, zones TEXT)")
+        old.execSQL("CREATE INDEX index_places_googlePlaceId ON places (googlePlaceId)")
+        old.execSQL("INSERT INTO places VALUES (5, 'Library', 1.5, 2.5, 60.0, 3, NULL, 0, 1, 'amenity/library', 'Town', 'Country', NULL, NULL)")
+    }
+
+    @Test fun `version 9 data opens with its places as they were`() = runBlocking {
+        val name = "upgrade9.db"
+        AppDatabase.open(context, name).apply { visits().allNow(); close() }
+        SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
+            withoutVersion10(old)
+            old.version = 9
+        }
+        val db = AppDatabase.open(context, name)
+        assertEquals(
+            listOf(PlaceEntity(5, "Library", 1.5, 2.5, 60.0, 3, categoryUserSet = true, osmType = "amenity/library", city = "Town", country = "Country")),
+            db.places().allNow(),
+        )
+        assertEquals(emptyList(), db.outages().between(0, Long.MAX_VALUE))
+        db.close()
+    }
+
     @Test fun `version 8 data opens with its visits as they were`() = runBlocking {
         val name = "upgrade.db"
         AppDatabase.open(context, name).apply { visits().allNow(); close() }
         // Put the tables back to how version 8 had them.
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
+            withoutVersion10(old)
             old.execSQL("DROP TABLE removed")
             old.execSQL("DROP TABLE visits")
             old.execSQL("CREATE TABLE visits (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, startMs INTEGER NOT NULL, endMs INTEGER NOT NULL, placeId INTEGER NOT NULL, categoryOverrideId INTEGER, source TEXT NOT NULL, locked INTEGER NOT NULL, note TEXT)")

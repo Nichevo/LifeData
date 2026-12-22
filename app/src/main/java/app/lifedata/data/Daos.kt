@@ -44,6 +44,8 @@ interface PlaceDao {
     @Query("SELECT * FROM places WHERE id = :id") fun byId(id: Long): Flow<PlaceEntity?>
     @Query("SELECT * FROM places WHERE id = :id") suspend fun byIdNow(id: Long): PlaceEntity?
     @Query("SELECT * FROM places WHERE name LIKE 'Place near %' OR osmType IS NULL OR country IS NULL ORDER BY id DESC LIMIT 200") suspend fun needingNames(): List<PlaceEntity>
+    @Query("SELECT * FROM places WHERE zone IS NULL AND isPrivate = 0 LIMIT 500") suspend fun needingZones(): List<PlaceEntity>
+    @Query("UPDATE places SET zone = :zone WHERE id = :id") suspend fun setZone(id: Long, zone: String)
     @Insert suspend fun insert(p: PlaceEntity): Long
     @Update suspend fun update(p: PlaceEntity)
     @Query("DELETE FROM places WHERE id = :id") suspend fun delete(id: Long)
@@ -57,9 +59,12 @@ interface VisitDao {
     suspend fun betweenNow(from: Long, to: Long): List<VisitEntity>
     @Query("SELECT * FROM visits WHERE id = :id") suspend fun byIdNow(id: Long): VisitEntity?
     @Query("SELECT MAX(endMs) FROM visits") fun lastEnd(): Flow<Long?>
+    @Query("SELECT MIN(startMs) FROM visits WHERE startMs >= :at") suspend fun nextStart(at: Long): Long?
+    @Query("SELECT MAX(endMs) FROM visits WHERE endMs <= :at") suspend fun previousEnd(at: Long): Long?
     @Query("SELECT * FROM visits ORDER BY startMs") fun all(): Flow<List<VisitEntity>>
     @Query("SELECT * FROM visits ORDER BY startMs") suspend fun allNow(): List<VisitEntity>
     @Query("SELECT * FROM visits WHERE placeId = :placeId ORDER BY startMs DESC") fun forPlace(placeId: Long): Flow<List<VisitEntity>>
+    @Query("SELECT * FROM visits WHERE note IS NOT NULL ORDER BY startMs DESC") fun withNotes(): Flow<List<VisitEntity>>
     @Insert suspend fun insertAll(v: List<VisitEntity>)
     @Update suspend fun update(v: VisitEntity)
     @Query("DELETE FROM visits WHERE id = :id") suspend fun delete(id: Long)
@@ -74,6 +79,8 @@ interface TripDao {
     @Query("SELECT * FROM trips ORDER BY startMs") suspend fun allNow(): List<TripEntity>
     @Query("SELECT * FROM trips WHERE id = :id") suspend fun byIdNow(id: Long): TripEntity?
     @Query("SELECT MAX(startMs) FROM trips") fun lastStart(): Flow<Long?>
+    @Query("SELECT MIN(startMs) FROM trips WHERE startMs >= :at") suspend fun nextStart(at: Long): Long?
+    @Query("SELECT MAX(endMs) FROM trips WHERE endMs <= :at") suspend fun previousEnd(at: Long): Long?
     @Query("SELECT * FROM trips WHERE startMs = :startMs LIMIT 1") fun starting(startMs: Long): Flow<TripEntity?>
     @Query("SELECT * FROM trips WHERE endMs > :from AND startMs < :to ORDER BY startMs") suspend fun betweenNow(from: Long, to: Long): List<TripEntity>
     @Update suspend fun update(t: TripEntity)
@@ -91,6 +98,12 @@ interface RemovedDao {
     suspend fun spansBetween(from: Long, to: Long): List<RemovedEntity>
     @Query("DELETE FROM removed WHERE externalId IS NULL AND endMs > :from AND startMs < :to") suspend fun forgetSpans(from: Long, to: Long)
     @Query("SELECT externalId FROM removed WHERE externalId IS NOT NULL") suspend fun externalIds(): List<String>
+}
+
+@Dao
+interface OutageDao {
+    @Insert suspend fun insert(o: OutageEntity)
+    @Query("SELECT * FROM outages WHERE endMs > :from AND startMs < :to ORDER BY startMs") suspend fun between(from: Long, to: Long): List<OutageEntity>
 }
 
 @Dao

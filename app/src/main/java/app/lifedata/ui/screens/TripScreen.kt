@@ -78,6 +78,15 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
         // Only offer to join across a short stop; longer gaps are real visits.
         nextTrip = withContext(Dispatchers.IO) { db.trips().betweenNow(endMs, endMs + DayProcessor.JOIN_GAP_MS).firstOrNull { it.startMs >= endMs } }
     }
+    // The clocks where you left from and where you got to, when they differ from this phone's.
+    var zones by remember { mutableStateOf<Pair<java.time.ZoneId?, java.time.ZoneId?>>(null to null) }
+    LaunchedEffect(startMs, endMs) {
+        zones = withContext(Dispatchers.IO) {
+            val near = db.visits().betweenNow(startMs - 15 * 60_000L, endMs + 15 * 60_000L)
+            suspend fun zone(v: app.lifedata.data.VisitEntity?, at: Long) = v?.let { db.places().byIdNow(it.placeId)?.zone }?.let { Fmt.placeZone(it, at, vm.zone) }
+            zone(near.lastOrNull { it.endMs <= startMs + 60_000L }, startMs) to zone(near.firstOrNull { it.startMs >= endMs - 60_000L }, endMs)
+        }
+    }
     var elevationSource by remember { mutableStateOf("") }
     var fixes by remember { mutableStateOf<List<app.lifedata.data.PointEntity>>(emptyList()) }
 
@@ -121,7 +130,10 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
         item {
             TextButton(onClick = onBack, modifier = Modifier.padding(top = 8.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null); Text(" Back") }
             Text(modeName(mode) + (distanceM?.let { ", " + Fmt.distance(it) } ?: ""), color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text("${dayFmt.format(Instant.ofEpochMilli(startMs).atZone(vm.zone))} · ${Fmt.clock(startMs, vm.zone)} to ${Fmt.clock(endMs, vm.zone)}", color = Quiet, fontSize = 13.sp)
+            val leftIn = zones.first ?: vm.zone; val arrivedIn = zones.second ?: vm.zone
+            val clocks = if (leftIn == arrivedIn) "${Fmt.clock(startMs, leftIn)} to ${Fmt.clock(endMs, leftIn)}" + (if (leftIn == vm.zone) "" else ", " + Fmt.zoneName(leftIn))
+                else "${Fmt.clock(startMs, leftIn)} ${Fmt.zoneName(leftIn)} to ${Fmt.clock(endMs, arrivedIn)} ${Fmt.zoneName(arrivedIn)}"
+            Text("${dayFmt.format(Instant.ofEpochMilli(startMs).atZone(leftIn))} · $clocks", color = Quiet, fontSize = 13.sp)
             Spacer(Modifier.height(12.dp))
             val route = s?.route.orEmpty()
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -265,7 +277,7 @@ private fun Panel(content: @Composable androidx.compose.foundation.layout.Column
     Card { Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), content = content) }
 
 @Composable
-private fun ModePicker(current: app.lifedata.core.TravelMode, onPick: (app.lifedata.core.TravelMode) -> Unit, onDismiss: () -> Unit) {
+internal fun ModePicker(current: app.lifedata.core.TravelMode, onPick: (app.lifedata.core.TravelMode) -> Unit, onDismiss: () -> Unit) {
     val options = listOf(
         app.lifedata.core.TravelMode.WALKING, app.lifedata.core.TravelMode.RUNNING, app.lifedata.core.TravelMode.CYCLING,
         app.lifedata.core.TravelMode.DRIVING, app.lifedata.core.TravelMode.BUS, app.lifedata.core.TravelMode.TRAIN,

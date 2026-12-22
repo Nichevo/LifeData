@@ -9,7 +9,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [PointEntity::class, CategoryEntity::class, PlaceEntity::class, VisitEntity::class, TripEntity::class, ActivityEntity::class, GoalEntity::class, RemovedEntity::class],
+    entities = [PointEntity::class, CategoryEntity::class, PlaceEntity::class, VisitEntity::class, TripEntity::class, ActivityEntity::class, GoalEntity::class, RemovedEntity::class, OutageEntity::class],
     version = AppDatabase.VERSION,
     exportSchema = true,
 )
@@ -22,10 +22,11 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun activities(): ActivityDao
     abstract fun goals(): GoalDao
     abstract fun removed(): RemovedDao
+    abstract fun outages(): OutageDao
 
     companion object {
         const val NAME = "lifedata.db"
-        const val VERSION = 9
+        const val VERSION = 10
         fun create(context: Context): AppDatabase {
             app.lifedata.sync.RestoreFiles.applyPending(context.getDatabasePath(NAME))
             return open(context, NAME)
@@ -33,7 +34,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun open(context: Context, name: String): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 .build()
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -86,6 +87,13 @@ abstract class AppDatabase : RoomDatabase() {
                 // Visits edited before now keep exactly the times they have.
                 db.execSQL("UPDATE visits SET fixed = 3 WHERE locked = 1 OR source != 'auto'")
                 db.execSQL("CREATE TABLE IF NOT EXISTS `removed` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL, `fixed` INTEGER NOT NULL, `externalId` TEXT)")
+            }
+        }
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE places ADD COLUMN zone TEXT")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `outages` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_outages_startMs` ON `outages` (`startMs`)")
             }
         }
     }

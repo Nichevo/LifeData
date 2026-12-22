@@ -7,6 +7,8 @@ import app.lifedata.LifeDataApp
 import app.lifedata.core.CategoryTree
 import app.lifedata.core.Rollups
 import app.lifedata.core.TimeEntry
+import app.lifedata.data.Gap
+import app.lifedata.data.LookList
 import app.lifedata.data.PlaceEntity
 import app.lifedata.data.TripEntity
 import app.lifedata.data.VisitEntity
@@ -20,6 +22,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.delay
 import app.lifedata.tracking.TrackingPrefs
 import app.lifedata.tracking.TrackingService
@@ -90,6 +94,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val dayTrips: StateFlow<List<TripEntity>> = day.flatMapLatest { d ->
         app.db.trips().between(startOf(d), startOf(d.plusDays(1)))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Off, or on the move with nothing heard for an hour: time since the last visit is then missing, not still under way. */
+    private fun recordingStopped(now: Long) = TrackingPrefs(app).let { p ->
+        !p.enabled || (p.mode == TrackingService.MODE_MOVING && now - (latestPoint.value?.timeMs ?: 0) > 3_600_000L)
+    }
+
+    /** Time on the day shown that nothing was recorded for. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val dayGaps: StateFlow<List<Gap>> = day.flatMapLatest { d ->
+        val from = startOf(d); val to = startOf(d.plusDays(1))
+        combine(app.db.visits().between(from, to), app.db.trips().between(from, to), app.db.visits().lastEnd(), clock) { _, _, _, now -> now }
+            .mapLatest { repo.gaps(from, to, recordingStopped(it), it) }
+    }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val notes: StateFlow<List<VisitEntity>> = app.db.visits().withNotes().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    // ---- Needs a look ---------------------------------------------------------------------------
+
+    private val lookPrefs = app.getSharedPreferences("needsALook", android.content.Context.MODE_PRIVATE)
+    private val named = MutableStateFlow(lookPrefs.getStringSet("named", null).orEmpty().mapNotNull { it.toLongOrNull() }.toSet())
+
+    /** A place's name is fine as it is, so don't bring it up again. */
+    fun nameIsFine(placeId: Long) {
+        named.value += placeId
+        lookPrefs.edit().putStringSet("named", named.value.map { it.toString() }.toSet()).apply()
+    }
+
+    val needsALook: StateFlow<LookList> = combine(repo.places, repo.timeEntries, app.db.trips().all(), named, tree) { p, e, t, n, c ->
+        LookList.of(p, e, t, n, c, System.currentTimeMillis())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LookList.EMPTY)
 
     fun visitsForPlace(placeId: Long): Flow<List<VisitEntity>> = app.db.visits().forPlace(placeId)
 
