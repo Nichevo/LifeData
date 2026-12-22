@@ -77,7 +77,7 @@ private val timeFmt = DateTimeFormatter.ofPattern("h:mm a")
 private fun t(lt: LocalTime?) = lt?.format(timeFmt)?.lowercase() ?: "–"
 
 @Composable
-fun InsightsScreen(vm: MainViewModel) {
+fun InsightsScreen(vm: MainViewModel, onOpenDay: (day: LocalDate, timeline: Boolean) -> Unit) {
     val entries by vm.entries.collectAsState()
     val places by vm.places.collectAsState()
     val tree by vm.tree.collectAsState()
@@ -100,7 +100,7 @@ fun InsightsScreen(vm: MainViewModel) {
             0 -> Feed(vm, e)
             1 -> RoutineView(vm, e)
             2 -> HeatView(vm, entries, places)
-            3 -> YearView(e)
+            3 -> YearView(vm, e, onOpenDay)
             else -> AskView(e)
         }
         Spacer(Modifier.height(28.dp))
@@ -326,16 +326,23 @@ private fun HeatView(vm: MainViewModel, entries: List<app.lifedata.core.TimeEntr
 
 // ---- Year ----------------------------------------------------------------------------------
 
+private fun yearAnchor(year: Int, today: LocalDate) = if (year == today.year) today else LocalDate.of(year, 12, 31)
+
 @Composable
-private fun YearView(e: InsightEngine) {
-    val thisYear = LocalDate.now().year
+private fun YearView(vm: MainViewModel, e: InsightEngine, onOpenDay: (LocalDate, Boolean) -> Unit) {
+    val today = LocalDate.now(vm.zone)
+    val thisYear = today.year
     val years = e.visits.map { java.time.Instant.ofEpochMilli(it.startMs).atZone(java.time.ZoneId.systemDefault()).year }.distinct().sortedDescending().ifEmpty { listOf(thisYear) }
-    var year by remember { mutableIntStateOf(years.first()) }
+    // The day the grid is centred on; its year is the one reviewed below.
+    var anchor by remember { mutableStateOf(yearAnchor(years.first(), today)) }
+    val year = anchor.year
     val y by produceState<YearReview?>(null, e, year) { value = withContext(Dispatchers.Default) { e.year(year) } }
 
     Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        years.take(5).forEach { yr -> FilterChip(selected = yr == year, onClick = { year = yr }, label = { Text("$yr") }) }
+        years.take(5).forEach { yr -> FilterChip(selected = yr == year, onClick = { anchor = yearAnchor(yr, today) }, label = { Text("$yr") }) }
     }
+    Spacer(Modifier.height(10.dp))
+    DayGridCard(vm, anchor, { anchor = it }, onOpenDay)
     val r = y ?: return Text("Working it out…", Modifier.padding(vertical = 20.dp), color = Quiet)
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Stat("${r.places}", "places", Modifier.weight(1f)); Stat("${r.newPlaces}", "new this year", Modifier.weight(1f)); Stat("${r.towns}", "towns", Modifier.weight(1f))

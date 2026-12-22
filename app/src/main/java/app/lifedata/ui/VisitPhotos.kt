@@ -140,6 +140,16 @@ fun PhotoViewer(list: List<Photo>, start: Int, onClose: () -> Unit) {
     }
 }
 
+/** How many photos were taken between the two times; 0 without gallery access. */
+fun photoCount(context: Context, startMs: Long, endMs: Long): Int {
+    if (ContextCompat.checkSelfPermission(context, photoPermission) != PackageManager.PERMISSION_GRANTED) return 0
+    return context.contentResolver.query(
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Images.Media._ID),
+        "${MediaStore.Images.Media.DATE_TAKEN} >= ? AND ${MediaStore.Images.Media.DATE_TAKEN} < ?",
+        arrayOf(startMs.toString(), endMs.toString()), null,
+    )?.use { it.count } ?: 0
+}
+
 private fun loadPhotos(context: Context, startMs: Long, endMs: Long): List<Photo> {
     val out = mutableListOf<Photo>()
     val proj = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_TAKEN)
