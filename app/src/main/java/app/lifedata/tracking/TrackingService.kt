@@ -2,6 +2,7 @@ package app.lifedata.tracking
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
@@ -9,12 +10,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
+import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
-import androidx.lifecycle.lifecycleScope
 import app.lifedata.LifeDataApp
 import app.lifedata.widget.WidgetUpdater
 import app.lifedata.R
@@ -32,7 +35,7 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
-import kotlinx.coroutines.Dispatchers
+import com.google.android.gms.tasks.CancellationTokenSource
 import app.lifedata.core.Area
 import kotlinx.coroutines.launch
 
@@ -55,43 +58,114 @@ class TrackingService : LifecycleService() {
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             val locs = result.locations
-            lifecycleScope.launch(Dispatchers.IO) {
-                app.db.points().insertAll(locs.map {
-                    PointEntity(timeMs = it.time, lat = it.latitude, lon = it.longitude, accuracyM = it.accuracy,
-                        speedMps = if (it.hasSpeed()) it.speed else null,
-                        altitudeM = when {
-                            android.os.Build.VERSION.SDK_INT >= 34 && it.hasMslAltitude() -> it.mslAltitudeMeters.toFloat()
-                            it.hasAltitude() -> it.altitude.toFloat()
-                            else -> null
-                        })
-                })
-            }
+            store(locs)
+            if (locs.isEmpty()) return
+            lastHeardMs = SystemClock.elapsedRealtime()
             locs.forEach { recent.addLast(it) }
             while (recent.size > 60) recent.removeFirst()
             if (prefs.mode == MODE_MOVING && looksStopped()) goStill(locs.last())
-            else if (prefs.mode == MODE_STILL) refreshStay()
+            else if (prefs.mode == MODE_STILL) {
+                // The geofence and motion sensor can both miss you leaving; the check-in fix doesn't.
+                if (hasLeft(locs.last())) goMoving() else refreshStay()
+            }
         }
+    }
+
+    private fun store(locs: List<Location>) = app.appScope.launch {
+        app.db.points().insertAll(locs.map {
+            PointEntity(timeMs = it.time, lat = it.latitude, lon = it.longitude, accuracyM = it.accuracy,
+                speedMps = if (it.hasSpeed()) it.speed else null,
+                altitudeM = when {
+                    android.os.Build.VERSION.SDK_INT >= 34 && it.hasMslAltitude() -> it.mslAltitudeMeters.toFloat()
+                    it.hasAltitude() -> it.altitude.toFloat()
+                    else -> null
+                })
+        })
+    }
+
+    /** Where the current stay is, while still. */
+    private var stay: Location? = null
+    /** When a fix last arrived (or moving began), in time since boot. */
+    private var lastHeardMs = 0L
+    /** Set while waiting for a single fix to settle on. */
+    private var settling: CancellationTokenSource? = null
+
+    /**
+     * While moving, fixes only arrive every 15 m, so once you've parked or sat down nothing more
+     * comes and nothing would notice. This looks in now and then, and settles if it's gone quiet.
+     */
+    private val quietCheck: AlarmManager.OnAlarmListener = AlarmManager.OnAlarmListener {
+        if (prefs.mode == MODE_MOVING) {
+            if (SystemClock.elapsedRealtime() - lastHeardMs >= QUIET_MS) settle()
+            scheduleQuietCheck()
+        }
+    }
+
+    private fun scheduleQuietCheck() {
+        getSystemService(AlarmManager::class.java).setWindow(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 5 * 60_000L, 5 * 60_000L, "lifedata-quiet", quietCheck, Handler(Looper.getMainLooper()),
+        )
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        running = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        if (!hasLocationPermission()) { stopSelf(); return START_NOT_STICKY }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+        } catch (e: RuntimeException) {
+            // Permission was taken away, or Android won't allow it from the background just now.
+            // Recording stays switched on, and starts again when it next can.
+            Log.w("LifeData", "Couldn't start recording", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         prefs.enabled = true
         when (intent?.action) {
             ACTION_MOVING -> goMoving()
-            ACTION_STILL -> lastFix()?.let { goStill(it) } ?: goMoving()
-            ACTION_STOP -> { stopEverything(); stopSelf(); return START_NOT_STICKY }
+            ACTION_STILL -> settle()
             else -> {
                 registerActivityTransitions()
-                if (prefs.mode == MODE_STILL) lastFix()?.let { goStill(it) } ?: goMoving() else goMoving()
+                if (prefs.mode == MODE_STILL) settle() else goMoving()
             }
         }
         return START_STICKY
     }
 
+    /**
+     * Goes still at the latest fix, or asks for one if that's too old to trust (or there is none,
+     * as after a restart). Only when nothing can be found does it fall back to full GPS.
+     */
+    @SuppressLint("MissingPermission")
+    private fun settle() {
+        lastFix()?.takeIf { System.currentTimeMillis() - it.time <= FRESH_MS }?.let { goStill(it); return }
+        settling?.cancel()
+        val asked = CancellationTokenSource().also { settling = it }
+        fused.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, asked.token).addOnCompleteListener { task ->
+            if (settling !== asked) return@addOnCompleteListener // you moved off while it was looking
+            settling = null
+            val at = if (task.isSuccessful) task.result else null
+            if (at != null) { recent.addLast(at); store(listOf(at)) }
+            (at ?: lastFix())?.let { goStill(it) } ?: goMoving()
+        }
+    }
+
+    private fun hasLeft(now: Location): Boolean {
+        val from = stay ?: return false
+        return now.accuracy <= 150f && now.distanceTo(from) > LEFT_M + now.accuracy
+    }
+
+    private fun stopSettling() { settling?.cancel(); settling = null }
+
     @SuppressLint("MissingPermission")
     private fun goMoving() {
+        stopSettling()
+        stay = null
+        lastHeardMs = SystemClock.elapsedRealtime()
+        scheduleQuietCheck()
         prefs.mode = MODE_MOVING
         recent.clear()
         geofencing.removeGeofences(geofencePendingIntent())
@@ -105,6 +179,9 @@ class TrackingService : LifecycleService() {
 
     @SuppressLint("MissingPermission")
     private fun goStill(at: Location) {
+        stopSettling()
+        stay = at
+        getSystemService(AlarmManager::class.java).cancel(quietCheck)
         prefs.mode = MODE_STILL
         fused.removeLocationUpdates(callback)
         // A cheap Wi-Fi/cell fix every 15 minutes is the heartbeat that says "still here".
@@ -184,7 +261,6 @@ class TrackingService : LifecycleService() {
     private fun lastFix(): Location? = recent.lastOrNull()
 
     private fun stopEverything() {
-        prefs.enabled = false
         fused.removeLocationUpdates(callback)
         geofencing.removeGeofences(geofencePendingIntent())
         removeActivityTransitions()
@@ -196,12 +272,14 @@ class TrackingService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        running = false
+        stopSettling()
+        getSystemService(AlarmManager::class.java).cancel(quietCheck)
         fused.removeLocationUpdates(callback)
+        // Switched off, rather than stopped by Android: stop the wake-ups too.
+        if (!prefs.enabled) stopEverything()
         super.onDestroy()
     }
-
-    private fun hasLocationPermission() =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun notification(): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -231,10 +309,35 @@ class TrackingService : LifecycleService() {
         const val MODE_STILL = "STILL"
         const val ACTION_MOVING = "app.lifedata.MOVING"
         const val ACTION_STILL = "app.lifedata.STILL"
-        const val ACTION_STOP = "app.lifedata.STOP"
+        /** No fix for this long while moving means you've stopped. */
+        private const val QUIET_MS = 8 * 60_000L
+        /** A fix older than this may not be where you are any more. */
+        private const val FRESH_MS = 3 * 60_000L
+        /** A check-in fix this far from the stay means you've left. */
+        private const val LEFT_M = 200f
 
-        fun start(context: Context, action: String? = null) {
-            ContextCompat.startForegroundService(context, Intent(context, TrackingService::class.java).setAction(action))
+        /** Whether the recorder is alive in this process. */
+        @Volatile var running = false
+            private set
+
+        fun hasPermission(context: Context) =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+        /** Starts or nudges the recorder. Returns false if location isn't allowed, or Android refuses for now. */
+        fun start(context: Context, action: String? = null): Boolean {
+            if (!hasPermission(context)) return false
+            return try {
+                ContextCompat.startForegroundService(context, Intent(context, TrackingService::class.java).setAction(action))
+                true
+            } catch (e: RuntimeException) {
+                Log.w("LifeData", "Couldn't start recording", e)
+                false
+            }
+        }
+
+        fun stop(context: Context) {
+            TrackingPrefs(context).enabled = false
+            context.stopService(Intent(context, TrackingService::class.java))
         }
     }
 }

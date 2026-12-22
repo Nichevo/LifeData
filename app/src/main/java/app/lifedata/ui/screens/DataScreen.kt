@@ -56,6 +56,7 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
             if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 if (app.lifedata.sync.DropboxSync(context).finishSignIn()) message = "Dropbox connected."
+                recording = prefs.enabled
                 refreshKey++
             }
         }
@@ -91,8 +92,9 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
                     )
                 }
                 Switch(recording, {
-                    recording = it
-                    if (it) TrackingService.start(context) else TrackingService.start(context, TrackingService.ACTION_STOP)
+                    if (!it) { TrackingService.stop(context); recording = false }
+                    else if (TrackingService.start(context)) recording = true
+                    else onSetup() // location isn't allowed yet
                 })
             }
             OutlinedButton(onClick = onSetup, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) { Text("Setup guide: permissions and battery") }

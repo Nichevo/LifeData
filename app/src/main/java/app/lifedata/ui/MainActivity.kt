@@ -47,6 +47,7 @@ import app.lifedata.ui.screens.TimelineScreen
 import app.lifedata.ui.screens.TodayScreen
 import app.lifedata.ui.screens.TrendsScreen
 import app.lifedata.tracking.TrackingPrefs
+import app.lifedata.tracking.TrackingService
 
 class MainActivity : FragmentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -55,6 +56,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        vm.rollDay()
+        // If Android stopped the recorder and refused to restart it in the background, start it now.
+        if (TrackingPrefs(this).enabled && !TrackingService.running) TrackingService.start(this)
         // Re-lock after 2 minutes in the background.
         if (unlocked && lastPausedMs > 0 && System.currentTimeMillis() - lastPausedMs > 120_000) unlocked = false
         if (!unlocked) askUnlock()

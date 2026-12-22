@@ -42,8 +42,8 @@ interface PlaceDao {
     @Query("SELECT * FROM places") fun all(): Flow<List<PlaceEntity>>
     @Query("SELECT * FROM places") suspend fun allNow(): List<PlaceEntity>
     @Query("SELECT * FROM places WHERE id = :id") fun byId(id: Long): Flow<PlaceEntity?>
+    @Query("SELECT * FROM places WHERE id = :id") suspend fun byIdNow(id: Long): PlaceEntity?
     @Query("SELECT * FROM places WHERE name LIKE 'Place near %' OR osmType IS NULL OR country IS NULL ORDER BY id DESC LIMIT 200") suspend fun needingNames(): List<PlaceEntity>
-    @Query("SELECT * FROM places WHERE googlePlaceId = :gid LIMIT 1") suspend fun byGoogleId(gid: String): PlaceEntity?
     @Insert suspend fun insert(p: PlaceEntity): Long
     @Update suspend fun update(p: PlaceEntity)
     @Query("DELETE FROM places WHERE id = :id") suspend fun delete(id: Long)
@@ -55,17 +55,15 @@ interface VisitDao {
     fun between(from: Long, to: Long): Flow<List<VisitEntity>>
     @Query("SELECT * FROM visits WHERE endMs > :from AND startMs < :to ORDER BY startMs")
     suspend fun betweenNow(from: Long, to: Long): List<VisitEntity>
+    @Query("SELECT * FROM visits WHERE id = :id") suspend fun byIdNow(id: Long): VisitEntity?
+    @Query("SELECT MAX(endMs) FROM visits") fun lastEnd(): Flow<Long?>
     @Query("SELECT * FROM visits ORDER BY startMs") fun all(): Flow<List<VisitEntity>>
     @Query("SELECT * FROM visits ORDER BY startMs") suspend fun allNow(): List<VisitEntity>
     @Query("SELECT * FROM visits WHERE placeId = :placeId ORDER BY startMs DESC") fun forPlace(placeId: Long): Flow<List<VisitEntity>>
     @Insert suspend fun insertAll(v: List<VisitEntity>)
     @Update suspend fun update(v: VisitEntity)
     @Query("DELETE FROM visits WHERE id = :id") suspend fun delete(id: Long)
-    @Query("DELETE FROM visits WHERE source = 'auto' AND locked = 0 AND endMs > :from AND startMs < :to")
-    suspend fun deleteAutoBetween(from: Long, to: Long)
     @Query("UPDATE visits SET placeId = :into WHERE placeId = :from") suspend fun movePlace(from: Long, into: Long)
-    @Query("DELETE FROM visits WHERE startMs >= :from AND startMs < :to") suspend fun deleteStartingBetween(from: Long, to: Long)
-    @Query("DELETE FROM visits") suspend fun deleteAll()
 }
 
 @Dao
@@ -74,15 +72,25 @@ interface TripDao {
     fun between(from: Long, to: Long): Flow<List<TripEntity>>
     @Query("SELECT * FROM trips ORDER BY startMs") fun all(): Flow<List<TripEntity>>
     @Query("SELECT * FROM trips ORDER BY startMs") suspend fun allNow(): List<TripEntity>
+    @Query("SELECT * FROM trips WHERE id = :id") suspend fun byIdNow(id: Long): TripEntity?
+    @Query("SELECT MAX(startMs) FROM trips") fun lastStart(): Flow<Long?>
     @Query("SELECT * FROM trips WHERE startMs = :startMs LIMIT 1") fun starting(startMs: Long): Flow<TripEntity?>
     @Query("SELECT * FROM trips WHERE endMs > :from AND startMs < :to ORDER BY startMs") suspend fun betweenNow(from: Long, to: Long): List<TripEntity>
     @Update suspend fun update(t: TripEntity)
     @Query("DELETE FROM trips WHERE id = :id") suspend fun delete(id: Long)
     @Query("SELECT * FROM trips WHERE source = :source") suspend fun fromSource(source: String): List<TripEntity>
     @Insert suspend fun insertAll(t: List<TripEntity>)
-    @Query("DELETE FROM trips WHERE source = 'auto' AND endMs > :from AND startMs < :to")
-    suspend fun deleteAutoBetween(from: Long, to: Long)
     @Query("DELETE FROM trips WHERE startMs >= :from AND startMs < :to") suspend fun deleteStartingBetween(from: Long, to: Long)
+}
+
+@Dao
+interface RemovedDao {
+    @Insert suspend fun insertAll(r: List<RemovedEntity>)
+    @Update suspend fun update(r: RemovedEntity)
+    @Query("SELECT * FROM removed WHERE externalId IS NULL AND endMs > :from AND startMs < :to ORDER BY startMs")
+    suspend fun spansBetween(from: Long, to: Long): List<RemovedEntity>
+    @Query("DELETE FROM removed WHERE externalId IS NULL AND endMs > :from AND startMs < :to") suspend fun forgetSpans(from: Long, to: Long)
+    @Query("SELECT externalId FROM removed WHERE externalId IS NOT NULL") suspend fun externalIds(): List<String>
 }
 
 @Dao

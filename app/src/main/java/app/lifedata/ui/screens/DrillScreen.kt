@@ -50,15 +50,14 @@ fun DrillScreen(
     val path = tree.path(categoryId)
     var adding by remember { mutableStateOf(false) }
 
-    val groups = rollups.totals(entries, date, period, parentId = categoryId, upToMs = System.currentTimeMillis())
-    val placeTotals = rollups.placeTotals(entries, date, period, categoryId)
-    // Places filed directly here (not inside a sub-group).
-    val direct = placeTotals.filter { (pid, _) ->
-        val p = places.firstOrNull { it.id == pid }
-        val entryCats = entries.filter { it.placeId == pid }.map { it.categoryId }.toSet()
-        p != null && (p.categoryId == categoryId || entryCats.contains(categoryId))
-    }
-    val total = groups.sumOf { it.ms } + direct.values.sum()
+    val now = System.currentTimeMillis()
+    val drill = rollups.drill(entries, date, period, categoryId, now)
+    val groups = drill.groups
+    val trips by vm.trips.collectAsState()
+    val range = rollups.rangeContaining(date, period)
+    val byMode = if (drill.travelMs <= 0) emptyList() else trips
+        .map { it.mode to minOf(it.endMs, now, range.endMs(vm.zone)) - maxOf(it.startMs, range.startMs(vm.zone)) }.filter { it.second > 0 }
+        .groupBy({ it.first }, { it.second }).map { (mode, ms) -> Triple(mode, ms.size, ms.sum()) }.sortedByDescending { it.third }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         TextButton(onClick = onBack, modifier = Modifier.padding(top = 8.dp)) {
@@ -66,7 +65,7 @@ fun DrillScreen(
             Text(" Back")
         }
         Text(path.joinToString(" › ") { it.name }, color = Quiet, fontSize = 13.sp)
-        ScreenTitle(node.name, "This ${period.name.lowercase()}: ${Fmt.duration(total)}")
+        ScreenTitle(node.name, "This ${period.name.lowercase()}: ${Fmt.duration(drill.totalMs)}")
 
         if (groups.isNotEmpty()) {
             SectionLabel("Groups")
@@ -77,13 +76,20 @@ fun DrillScreen(
                 }
             }
         }
-        SectionLabel("Places")
-        Card {
-            if (direct.isEmpty()) Text("No places here this ${period.name.lowercase()}.", Modifier.padding(14.dp), color = Quiet)
-            direct.entries.sortedByDescending { it.value }.forEach { (pid, ms) ->
-                val p = places.first { it.id == pid }
-                val count = entries.count { it.placeId == pid && rollups.overlapMs(it, rollups.rangeContaining(date, period)) > 0 }
-                TotalRow(Fmt.color(node.colorArgb), "${p.name} ($count)", Fmt.duration(ms), onClick = { onPlace(pid) })
+        if (byMode.isNotEmpty()) {
+            SectionLabel("Trips")
+            Card {
+                byMode.forEach { (mode, count, ms) -> TotalRow(Fmt.color(modeColor(mode)), "${modeName(mode)} ($count)", Fmt.duration(ms)) }
+            }
+        }
+        if (drill.places.isNotEmpty() || byMode.isEmpty()) {
+            SectionLabel("Places")
+            Card {
+                if (drill.places.isEmpty()) Text("No places here this ${period.name.lowercase()}.", Modifier.padding(14.dp), color = Quiet)
+                drill.places.forEach { d ->
+                    val name = places.firstOrNull { it.id == d.placeId }?.name ?: "Unknown place"
+                    TotalRow(Fmt.color(node.colorArgb), "$name (${d.visits})", Fmt.duration(d.ms), onClick = { onPlace(d.placeId) })
+                }
             }
         }
         OutlinedButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {

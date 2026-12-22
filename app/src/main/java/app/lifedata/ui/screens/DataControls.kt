@@ -30,7 +30,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.lifedata.data.AppDatabase
+import app.lifedata.data.copyBytes
+import app.lifedata.sync.DropboxSync
 import app.lifedata.ui.Card
 import app.lifedata.ui.Ink
 import app.lifedata.ui.MainViewModel
@@ -60,9 +61,7 @@ fun DataControls(vm: MainViewModel) {
     val fullCopy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/x-sqlite3")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         vm.io {
-            val db = vm.repo.db
-            db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }
-            val bytes = context.getDatabasePath(AppDatabase.NAME).readBytes()
+            val bytes = vm.repo.db.copyBytes(context)
             context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
             message = "Saved a full copy (${bytes.size / 1024} KB)."
         }
@@ -126,7 +125,7 @@ fun DataControls(vm: MainViewModel) {
                 }
             },
             confirmButton = { TextButton(enabled = typed.trim() == "DELETE", onClick = {
-                vm.io { vm.repo.deleteEverything(); app.lifedata.processing.Weather.forget(context) }
+                vm.io { vm.repo.deleteEverything(); DropboxSync(context).dataDeleted(); app.lifedata.processing.Weather.forget(context) }
                 message = "All data deleted."
                 wipe = false
             }) { Text("Delete everything", color = Color(0xFFB3261E)) } },

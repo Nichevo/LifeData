@@ -14,6 +14,19 @@ class SyncPrefs(context: Context) {
         get() = p.getString("backupPass", null)
         set(v) = p.edit().putString("backupPass", v).apply()
 
+    /** Set from opening Dropbox's sign-in until it's answered, so an old answer isn't taken for a new one. */
+    var awaitingSignIn: Boolean
+        get() = p.getBoolean("awaitingSignIn", false)
+        set(v) = p.edit().putBoolean("awaitingSignIn", v).apply()
+
+    /**
+     * True once the backup in Dropbox is this phone's own (it made it, or was restored from it).
+     * Until then it may be the only copy of an earlier phone's data, and mustn't be overwritten.
+     */
+    var backupLinked: Boolean
+        get() = p.getBoolean("backupLinked", lastSyncMs > 0 && backupPassphrase != null)
+        set(v) = p.edit().putBoolean("backupLinked", v).apply()
+
     var lastSyncMs: Long
         get() = p.getLong("lastSync", 0)
         set(v) = p.edit().putLong("lastSync", v).apply()

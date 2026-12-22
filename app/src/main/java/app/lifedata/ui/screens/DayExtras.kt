@@ -124,11 +124,12 @@ private fun PastDay(vm: MainViewModel, o: OnThisDay, onOpenDay: (LocalDate) -> U
             if (pins.isNotEmpty()) DayMap(
                 route = emptyList(),
                 routes = r.trips.map { t ->
-                    r.points.filter { it.accuracyM <= 100 && it.timeMs in t.startMs..t.endMs }.map { it.lat to it.lon } to modeColor(modeOf(t.mode))
+                    t.track(r.points).filter { it.accuracyM <= 100 }.map { it.lat to it.lon } to modeColor(modeOf(t.mode))
                 },
                 pins = pins,
                 modifier = Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(12.dp)),
                 interactive = false,
+                fitKey = o.date,
             )
         }
         Text(o.lines.joinToString(" · ").replaceFirstChar { it.uppercase() }, Modifier.padding(top = 8.dp), color = Ink, fontSize = 14.sp)

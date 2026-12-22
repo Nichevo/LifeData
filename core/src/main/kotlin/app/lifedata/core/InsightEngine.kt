@@ -120,9 +120,21 @@ class InsightEngine(
 
     fun records(): Records {
         // Longest stretch with no time at home.
-        val homes = visits.filter { isHome(it) }
+        // A long silence isn't being away, just not recording, so it ends the stretch.
         var bestGap = 0L; var gapStart: Long? = null; var gapEnd: Long? = null
-        homes.zipWithNext().forEach { (a, b) -> if (b.startMs - a.endMs > bestGap) { bestGap = b.startMs - a.endMs; gapStart = a.endMs; gapEnd = b.startMs } }
+        var awayFrom: Long? = null; var out = false; var seenTo = Long.MIN_VALUE
+        fun close(to: Long) {
+            awayFrom?.let { if (out && to - it > bestGap) { bestGap = to - it; gapStart = it; gapEnd = to } }
+            awayFrom = null; out = false
+        }
+        if (visits.any { isHome(it) }) {
+            for (e in (visits + trips).sortedBy { it.startMs }) {
+                if (seenTo != Long.MIN_VALUE && e.startMs - seenTo > SILENCE_MS) close(seenTo)
+                seenTo = maxOf(seenTo, e.endMs)
+                if (isHome(e)) { close(e.startMs); awayFrom = seenTo } else { out = true; if (awayFrom == null) awayFrom = e.startMs }
+            }
+            close(seenTo)
+        }
         val where = gapStart?.let { gs ->
             visits.filter { it.startMs >= gs && it.endMs <= gapEnd!! }.maxByOrNull { it.endMs - it.startMs }?.let { v ->
                 placeTowns[v.placeId]?.takeIf { it.isNotBlank() } ?: name(v.placeId!!)
@@ -220,7 +232,10 @@ class InsightEngine(
         fun median(times: List<LocalTime>) = times.sorted().let { if (it.isEmpty()) null else it[it.size / 2] }
         fun timeOf(ms: Long) = zdt(ms).toLocalTime().withSecond(0).withNano(0)
         val byDay = weekdays.groupBy { date(it.startMs) }
-        val leaves = byDay.values.mapNotNull { v -> v.filter { isHome(it) && timeOf(it.endMs).hour in 4..12 }.minByOrNull { it.endMs }?.let { timeOf(it.endMs) } }
+        // Leaving home belongs to the day you left, not the evening before when the stay began.
+        // A stay that runs up to now hasn't been left yet.
+        val leaves = visits.filter { isHome(it) && it.endMs >= from && it.endMs < now - 2 * 60_000L && timeOf(it.endMs).hour in 4..12 && zdt(it.endMs).dayOfWeek.value <= 5 }
+            .groupBy { date(it.endMs) }.values.map { v -> timeOf(v.minOf { it.endMs }) }
         val arrive = byDay.values.mapNotNull { v -> v.filter { isWork(it) }.minByOrNull { it.startMs }?.let { timeOf(it.startMs) } }
         val leaveW = byDay.values.mapNotNull { v -> v.filter { isWork(it) }.maxByOrNull { it.endMs }?.let { date(it.endMs) to timeOf(it.endMs) } }
         val homeBy = byDay.values.mapNotNull { v -> v.filter { isHome(it) && timeOf(it.startMs).hour >= 15 }.minByOrNull { it.startMs }?.let { timeOf(it.startMs) } }
@@ -327,10 +342,19 @@ class InsightEngine(
                 Answer(date(first.startMs).format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM yyyy")), "Your first recorded visit to ${name(first.placeId!!)}.", understood = what)
             }
             Regex(" how (much time|long)| hours ").containsMatchIn(q) -> {
-                val ms = target.sumOf { clip(it, pStart, pEnd) }
+                // Time counts wherever it falls in the period, even if the visit began before it.
+                val mine = visits.filter { if (placeHit != null && placeHit.value == what) it.placeId == placeHit.key else cat != null && tree.isWithin(it.categoryId, cat.id) }
+                fun within(v: TimeEntry, a: Long, b: Long): Long {
+                    if (weekday == null) return clip(v, a, b)
+                    var sum = 0L; var d = date(maxOf(v.startMs, a)); val last = date(minOf(v.endMs, b) - 1)
+                    while (!d.isAfter(last)) { if (d.dayOfWeek == weekday) sum += clip(v, maxOf(a, start(d)), minOf(b, start(d.plusDays(1)))); d = d.plusDays(1) }
+                    return sum
+                }
+                val counted = mine.filter { within(it, pStart, pEnd) > 0 }
+                val ms = counted.sumOf { within(it, pStart, pEnd) }
                 val weeks = ((minOf(pEnd, now) - pStart) / (7 * 86_400_000.0)).coerceAtLeast(1.0)
-                Answer(fmtDur(ms), "At $what ${pName ?: "in total"}: about ${fmtDur((ms / weeks).toLong())} a week, over ${target.size} visits.",
-                    seriesFor(target, pStart, pEnd) { v, a, b -> clip(v, a, b) / 3_600_000.0 }, understood)
+                Answer(fmtDur(ms), "At $what ${pName ?: "in total"}: about ${fmtDur((ms / weeks).toLong())} a week, over ${counted.size} ${if (counted.size == 1) "visit" else "visits"}.",
+                    seriesFor(counted, pStart, pEnd) { v, a, b -> within(v, maxOf(a, pStart), minOf(b, pEnd)) / 3_600_000.0 }, understood)
             }
             else -> { // how often / how many times (the default)
                 val weeks = ((minOf(pEnd, now) - pStart) / (7 * 86_400_000.0)).coerceAtLeast(1.0)
@@ -341,7 +365,7 @@ class InsightEngine(
                 Answer("${target.size} visits, ${fmtDur(target.sumOf { clip(it, pStart, pEnd) })}",
                     "About %.1f a week".format(target.size / weeks) + (if (common.isNotBlank()) ", usually $common." else ".") +
                         (prevCount?.let { " The period before: $it visits." } ?: ""),
-                    seriesFor(target, pStart, pEnd) { _, _, _ -> 1.0 }, understood)
+                    seriesFor(target, pStart, pEnd) { v, a, b -> if (v.startMs in a until b) 1.0 else 0.0 }, understood)
             }
         }
     }
@@ -357,7 +381,7 @@ class InsightEngine(
             buckets += (if (byMonth) d.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() } else "${d.dayOfMonth}/${d.monthValue}") to (start(d) to start(next))
             d = next
         }
-        return buckets.map { (label, r) -> label to list.filter { it.startMs in r.first until r.second }.sumOf { value(it, r.first, r.second) } }
+        return buckets.map { (label, r) -> label to list.sumOf { value(it, r.first, r.second) } }
     }
 
     private fun parsePeriod(q: String, today: LocalDate): Triple<Long, Long, String?> {
@@ -395,6 +419,8 @@ class InsightEngine(
     companion object {
         const val HOME = 1L
         const val WORK = 2L
+        /** Longer than this with nothing recorded means the recorder was off. */
+        private const val SILENCE_MS = 24 * 3_600_000L
         fun fmtDur(ms: Long): String {
             val m = abs(ms) / 60_000; val h = m / 60
             return when { h >= 100 -> "%,dh".format(h); h > 0 -> "${h}h %02dm".format(m % 60); else -> "${m}m" }

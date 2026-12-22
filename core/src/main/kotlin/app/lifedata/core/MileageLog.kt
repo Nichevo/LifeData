@@ -73,9 +73,10 @@ object MileageLog {
         return Manifest(o.bool("includes_track") ?: true, trips, deleted)
     }
 
-    fun plan(m: Manifest, known: Map<String, String>): Plan {
+    /** [skip] are trips you deleted here, which mustn't come back. */
+    fun plan(m: Manifest, known: Map<String, String>, skip: Set<String> = emptySet()): Plan {
         val current = m.trips.map { it.id }.toSet()
-        val fetch = m.trips.filter { known[it.id] != it.revision }
+        val fetch = m.trips.filter { it.id !in skip && known[it.id] != it.revision }
         val tombstones = m.deleted.associateBy { it.id }
         // Anything imported before but no longer listed is gone: merged, deleted, or (not listed) treated as deleted.
         val remove = known.keys.filter { it !in current }.map { tombstones[it] ?: Removed(it, null) }

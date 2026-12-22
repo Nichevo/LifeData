@@ -154,7 +154,7 @@ abstract class LifeWidget(private val previewSize: DpSize) : GlanceAppWidget() {
     @Composable abstract fun Content(context: Context, s: WidgetSnapshot)
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val s = runCatching { WidgetSnapshot.load(context) }.getOrElse { WidgetSnapshot.sample().copy(nowPlace = null, today = emptyList(), week = emptyList(), goals = emptyList(), travel = emptyList()) }
+        val s = runCatching { WidgetSnapshot.load(context) }.getOrElse { WidgetSnapshot.empty() }
         provideContent { Content(context, s) }
     }
 

@@ -43,6 +43,7 @@ import app.lifedata.core.ChartPoint
 import app.lifedata.core.TrackPoint
 import app.lifedata.core.TripStats
 import app.lifedata.core.TripStatsResult
+import app.lifedata.processing.DayProcessor
 import app.lifedata.processing.Elevation
 import app.lifedata.ui.Card
 import app.lifedata.ui.DayMap
@@ -75,24 +76,27 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
     var joinMsg by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(endMs) {
         // Only offer to join across a short stop; longer gaps are real visits.
-        nextTrip = withContext(Dispatchers.IO) { db.trips().betweenNow(endMs, endMs + 45 * 60_000L).firstOrNull { it.startMs >= endMs && it.startMs - endMs <= 45 * 60_000L } }
+        nextTrip = withContext(Dispatchers.IO) { db.trips().betweenNow(endMs, endMs + DayProcessor.JOIN_GAP_MS).firstOrNull { it.startMs >= endMs } }
     }
     var elevationSource by remember { mutableStateOf("") }
     var fixes by remember { mutableStateOf<List<app.lifedata.data.PointEntity>>(emptyList()) }
 
-    LaunchedEffect(startMs, endMs) {
+    val source = trip?.source
+    LaunchedEffect(startMs, endMs, source) {
         stats = withContext(Dispatchers.IO) {
-            val raw = db.points().between(startMs - 60_000, endMs + 60_000)
+            val all = db.points().between(startMs, endMs + 1)
+            val raw = trip?.track(all) ?: all
             withContext(Dispatchers.Main) { fixes = raw.filter { it.accuracyM <= 50f } }
-            fun calc(pts: List<app.lifedata.data.PointEntity>) = TripStats.of(
-                pts.map { TrackPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps, (it.demM ?: it.altitudeM)?.toDouble()) }, startMs, endMs)
+            val good = raw.filter { it.accuracyM <= 50f }.ifEmpty { raw }
+            suspend fun calc(pts: List<app.lifedata.data.PointEntity>): TripStatsResult {
+                val heights = TripStats.heights(pts.map { it.demM?.toDouble() }, pts.map { it.altitudeM?.toDouble() })
+                withContext(Dispatchers.Main) { elevationSource = if (heights.fromTerrain) "terrain map" else "GPS" }
+                return TripStats.of(pts.mapIndexed { i, it -> TrackPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps, heights.values[i]) }, startMs, endMs)
+            }
             // Show what we have straight away, then add terrain heights when they arrive.
-            withContext(Dispatchers.Main) { stats = calc(raw); elevationSource = if (raw.any { it.altitudeM != null }) "GPS" else "" }
-            val filled = Elevation.fill(db, raw.filter { it.timeMs in startMs..endMs && it.accuracyM <= 50f })
-            val byId = filled.associateBy { it.id }
-            val merged = raw.map { byId[it.id] ?: it }
-            withContext(Dispatchers.Main) { if (merged.any { it.demM != null }) elevationSource = "terrain map" }
-            calc(merged)
+            val first = calc(good)
+            withContext(Dispatchers.Main) { stats = first }
+            calc(Elevation.fill(db, good))
         }
     }
 
@@ -101,6 +105,10 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
     val onFoot = mode == app.lifedata.core.TravelMode.WALKING || mode == app.lifedata.core.TravelMode.RUNNING
     val s = stats
     val dayFmt = DateTimeFormatter.ofPattern("EEEE d MMMM")
+    // For a car trip the mileage app measured, its own distance is the one to show.
+    val distanceM = trip?.takeIf { it.source == app.lifedata.data.TripEntity.MILEAGE && it.distanceM > 0 }?.distanceM ?: s?.distanceM
+    val tripMessage by vm.tripMessage.collectAsState()
+    androidx.compose.runtime.DisposableEffect(startMs) { onDispose { vm.tripMessage.value = null } }
 
     // Photos taken on the trip, placed on the route where you were when you took them.
     val (photos, askPhotos) = app.lifedata.ui.rememberPhotos(startMs, endMs)
@@ -112,7 +120,7 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         item {
             TextButton(onClick = onBack, modifier = Modifier.padding(top = 8.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null); Text(" Back") }
-            Text(modeName(mode) + (s?.let { ", " + Fmt.distance(it.distanceM) } ?: ""), color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text(modeName(mode) + (distanceM?.let { ", " + Fmt.distance(it) } ?: ""), color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Text("${dayFmt.format(Instant.ofEpochMilli(startMs).atZone(vm.zone))} · ${Fmt.clock(startMs, vm.zone)} to ${Fmt.clock(endMs, vm.zone)}", color = Quiet, fontSize = 13.sp)
             Spacer(Modifier.height(12.dp))
             val route = s?.route.orEmpty()
@@ -130,15 +138,8 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
             }
             joinMsg?.let { Text(it, color = Quiet, fontSize = 12.sp) }
             if (trip?.source == "manual") {
-                TextButton(onClick = {
-                    trip?.let { t ->
-                        vm.io {
-                            db.trips().delete(t.id)
-                            (context.applicationContext as LifeDataApp).processor.processWindow(t.startMs - 3_600_000L, t.endMs + 3_600_000L)
-                        }
-                    }
-                    onBack()
-                }) { Text("Undo my changes (join or type) and re-detect this trip") }
+                TextButton(onClick = { trip?.let { t -> vm.undoTrip(t, onBack) } }) { Text("Undo my changes (join or type) and re-detect this trip") }
+                tripMessage?.let { Text(it, color = Ink, fontSize = 13.sp) }
             }
             Spacer(Modifier.height(8.dp))
             DayMap(
@@ -148,6 +149,7 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
                 onPhotoTap = { viewing = it },
                 pins = listOfNotNull(route.firstOrNull()?.let { MapPin(it.first, it.second, 0xFF1E7B44) }, route.lastOrNull()?.let { MapPin(it.first, it.second, 0xFFB3261E, highlight = true) }),
                 modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(16.dp)),
+                fitKey = startMs,
             )
             Spacer(Modifier.height(12.dp))
         }
@@ -163,7 +165,7 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
         item {
             Panel {
                 val cells = buildList {
-                    add("Distance" to Fmt.distance(s.distanceM))
+                    add("Distance" to Fmt.distance(distanceM ?: s.distanceM))
                     add("Time" to Fmt.duration(s.durationMs))
                     add("Moving time" to Fmt.duration(s.movingMs))
                     if (onFoot && s.paceMinPerKm != null) add("Pace" to "${TripStats.pace(s.paceMinPerKm!!)} /km")

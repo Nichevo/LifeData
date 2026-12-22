@@ -62,6 +62,8 @@ android {
         compose = true
         buildConfig = true
     }
+    // Tests run against real SQLite and Android classes on the build machine, no phone needed.
+    testOptions.unitTests.isIncludeAndroidResources = true
 }
 
 ksp {
@@ -100,4 +102,9 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.fragment:fragment-ktx:1.8.6")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+
+    testImplementation(kotlin("test-junit"))
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }

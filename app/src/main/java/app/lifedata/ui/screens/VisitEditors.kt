@@ -31,31 +31,32 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lifedata.core.Geo
+import app.lifedata.core.Span
+import app.lifedata.core.VisitTimes
 import app.lifedata.data.PlaceEntity
 import app.lifedata.ui.Fmt
 import app.lifedata.ui.Quiet
 import java.time.Instant
-import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private fun timeOf(ms: Long, zone: ZoneId): LocalTime = Instant.ofEpochMilli(ms).atZone(zone).toLocalTime()
-private fun msOf(day: LocalDate, t: LocalTime, zone: ZoneId): Long = day.atTime(t).atZone(zone).toInstant().toEpochMilli()
+private val weekday = DateTimeFormatter.ofPattern("EEE")
+private fun dayAndTime(ms: Long, zone: ZoneId) = weekday.format(Instant.ofEpochMilli(ms).atZone(zone)) + " " + Fmt.clock(ms, zone)
 
-/** Pick a start and end time on [day]. An end before the start is taken as the next morning. */
+/** Pick a start and end time. [resolve] works out which days they fall on; the line below says so. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimeRangeDialog(
-    title: String, day: LocalDate, startMs: Long, endMs: Long, zone: ZoneId,
+    title: String, startMs: Long, endMs: Long, zone: ZoneId, resolve: (LocalTime, LocalTime) -> Span,
     onSave: (Long, Long) -> Unit, onDismiss: () -> Unit,
 ) {
     val s0 = timeOf(startMs, zone); val e0 = timeOf(endMs, zone)
     val start = rememberTimePickerState(s0.hour, s0.minute, is24Hour = false)
     val end = rememberTimePickerState(e0.hour, e0.minute, is24Hour = false)
     var tab by remember { mutableIntStateOf(0) }
-    val sMs = msOf(day, LocalTime.of(start.hour, start.minute), zone)
-    var eMs = msOf(day, LocalTime.of(end.hour, end.minute), zone)
-    if (eMs <= sMs) eMs = msOf(day.plusDays(1), LocalTime.of(end.hour, end.minute), zone)
+    val (sMs, eMs) = resolve(LocalTime.of(start.hour, start.minute), LocalTime.of(end.hour, end.minute))
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -67,7 +68,7 @@ fun TimeRangeDialog(
                 }
                 Spacer(Modifier.height(12.dp))
                 if (tab == 0) TimeInput(start) else TimeInput(end)
-                Text("${Fmt.clock(sMs, zone)} to ${Fmt.clock(eMs, zone)}, ${Fmt.duration(eMs - sMs)}", color = Quiet, fontSize = 13.sp)
+                Text("${dayAndTime(sMs, zone)} to ${dayAndTime(eMs, zone)}, ${Fmt.duration(eMs - sMs)}", color = Quiet, fontSize = 13.sp)
             }
         },
         confirmButton = { TextButton(onClick = { onSave(sMs, eMs) }) { Text("Save") } },
@@ -78,11 +79,10 @@ fun TimeRangeDialog(
 /** Pick the moment to cut a visit in two. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SplitDialog(day: LocalDate, startMs: Long, endMs: Long, zone: ZoneId, onSplit: (Long) -> Unit, onDismiss: () -> Unit) {
+fun SplitDialog(startMs: Long, endMs: Long, zone: ZoneId, onSplit: (Long) -> Unit, onDismiss: () -> Unit) {
     val mid = timeOf((startMs + endMs) / 2, zone)
     val at = rememberTimePickerState(mid.hour, mid.minute, is24Hour = false)
-    var atMs = msOf(day, LocalTime.of(at.hour, at.minute), zone)
-    if (atMs < startMs) atMs = msOf(day.plusDays(1), LocalTime.of(at.hour, at.minute), zone)
+    val atMs = VisitTimes.firstAfter(startMs, LocalTime.of(at.hour, at.minute), zone)
     val ok = atMs in (startMs + 1) until endMs
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -92,7 +92,8 @@ fun SplitDialog(day: LocalDate, startMs: Long, endMs: Long, zone: ZoneId, onSpli
                 Text("Cut at what time? You'll get two visits you can then move or reclassify separately.", fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
                 TimeInput(at)
-                if (!ok) Text("Pick a time between ${Fmt.clock(startMs, zone)} and ${Fmt.clock(endMs, zone)}.", color = Color(0xFFB3261E), fontSize = 13.sp)
+                if (ok) Text("Cut at ${dayAndTime(atMs, zone)}", color = Quiet, fontSize = 13.sp)
+                else Text("Pick a time between ${dayAndTime(startMs, zone)} and ${dayAndTime(endMs, zone)}.", color = Color(0xFFB3261E), fontSize = 13.sp)
             }
         },
         confirmButton = { TextButton(enabled = ok, onClick = { onSplit(atMs) }) { Text("Split") } },

@@ -26,6 +26,7 @@ import app.lifedata.tracking.TrackingService
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -51,7 +52,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val trips: StateFlow<List<app.lifedata.core.TripInfo>> = repo.trips.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val goals: StateFlow<List<app.lifedata.core.Goal>> = repo.goals.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val latestPoint = app.db.points().latest().stateIn(viewModelScope, SharingStarted.Eagerly, null)
-    val pointsToday = app.db.points().countSince(LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli())
+    private val today = MutableStateFlow(LocalDate.now(zone))
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val pointsToday = today.flatMapLatest { app.db.points().countSince(startOf(it)) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     val rollups: StateFlow<Rollups> = tree.map { Rollups(it, zone) }
@@ -61,15 +64,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val visitAction = MutableStateFlow<String?>(null)
 
     /** The day shown on Today and Timeline. */
-    val day = MutableStateFlow(LocalDate.now(zone))
+    val day = MutableStateFlow(today.value)
+
+    init { viewModelScope.launch { clock.collect { rollDay() } } }
+
+    /** At midnight, or when the app is opened again the next day, a screen left on today moves to the new day. */
+    fun rollDay() {
+        val now = LocalDate.now(zone)
+        if (now == today.value) return
+        if (day.value == today.value) day.value = now
+        today.value = now
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val dayVisits: StateFlow<List<VisitEntity>> = day.flatMapLatest { d ->
-        combine(app.db.visits().between(startOf(d), startOf(d.plusDays(1))), app.db.trips().between(startOf(d), startOf(d.plusDays(1))), clock) { vs, ts, now ->
+        combine(app.db.visits().between(startOf(d), startOf(d.plusDays(1))), app.db.visits().lastEnd(), app.db.trips().lastStart(), clock) { vs, lastEnd, lastTrip, now ->
+            // Only the very latest visit can still be going on, whichever day it's looked at from.
             val last = vs.maxByOrNull { it.endMs }
-            val tripAfter = ts.any { last != null && it.startMs >= last.endMs }
-            if (last == null || tripAfter || !stillNow() || now <= last.endMs || now - last.endMs > 24 * 3_600_000L) vs
-            else vs.map { if (it === last) it.copy(endMs = minOf(now, startOf(d.plusDays(1)))) else it }
+            if (last == null || last.endMs != lastEnd || (lastTrip ?: 0) >= last.endMs || !stillNow() || now <= last.endMs || now - last.endMs > 24 * 3_600_000L) vs
+            else vs.map { if (it === last) it.copy(endMs = now) else it }
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -105,8 +118,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Re-run detection for the shown day (e.g. after the recorder was off). */
     fun reprocessDay() = io {
         val d = day.value
-        app.processor.processWindow(startOf(d), minOf(startOf(d.plusDays(1)), System.currentTimeMillis()))
+        app.processor.recheck(startOf(d), minOf(startOf(d.plusDays(1)), System.currentTimeMillis()))
         app.namer.nameAll()
+    }
+
+    /** Deletes a visit. Under one you added yourself, whatever was detected there comes back. */
+    fun deleteVisit(v: VisitEntity) = io {
+        repo.deleteVisit(v)
+        if (v.source == "manual") { app.processor.processWindow(v.startMs, minOf(v.endMs, System.currentTimeMillis())); app.namer.nameAll() }
+    }
+
+    val tripMessage = MutableStateFlow<String?>(null)
+
+    /** Goes back to what was detected for a trip, unless its GPS points are gone. */
+    fun undoTrip(t: TripEntity, onDone: () -> Unit) {
+        viewModelScope.launch {
+            val done = withContext(Dispatchers.IO) { app.processor.undoTrip(t) }
+            if (done) onDone()
+            else tripMessage.value = "This trip's GPS points are no longer on this phone, so there's nothing to detect it from. It's been left as it is."
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

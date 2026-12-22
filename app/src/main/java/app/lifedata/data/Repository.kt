@@ -1,5 +1,7 @@
 package app.lifedata.data
 
+import androidx.room.withTransaction
+import app.lifedata.core.Area
 import app.lifedata.core.CategoryNode
 import app.lifedata.core.CategoryTree
 import app.lifedata.core.ExportRow
@@ -8,10 +10,14 @@ import app.lifedata.core.TimeEntry
 import app.lifedata.core.TravelMode
 import app.lifedata.core.Goal
 import app.lifedata.core.GoalKind
+import app.lifedata.core.Span
+import app.lifedata.core.Spans
 import app.lifedata.core.TripInfo
+import app.lifedata.processing.DayProcessor
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.withLock
 
 class Repository(val db: AppDatabase) {
 
@@ -48,20 +54,62 @@ class Repository(val db: AppDatabase) {
     }
 
     // ---- Corrections ------------------------------------------------------------------------
+    //
+    // Detection replaces automatic rows as it runs, and the visit you're in is drawn longer than
+    // it is saved. So every correction starts from the saved row, not from the copy on screen.
 
-    suspend fun reclassifyVisit(visit: VisitEntity, categoryId: Long) =
-        db.visits().update(visit.copy(categoryOverrideId = categoryId, locked = true))
+    private suspend fun <T> edit(block: suspend () -> T): T = dataLock.withLock { db.withTransaction { block() } }
 
-    suspend fun deleteVisit(visit: VisitEntity) = db.visits().delete(visit.id)
+    private fun overlapMs(aStart: Long, aEnd: Long, bStart: Long, bEnd: Long) = minOf(aEnd, bEnd) - maxOf(aStart, bStart)
 
-    suspend fun updatePlace(place: PlaceEntity) = db.places().update(place)
+    private suspend fun saved(v: VisitEntity): VisitEntity? = db.visits().byIdNow(v.id)
+        ?: db.visits().betweenNow(v.startMs, v.endMs)
+            .filter { overlapMs(it.startMs, it.endMs, v.startMs, v.endMs) * 2 >= minOf(it.endMs - it.startMs, v.endMs - v.startMs) }
+            .maxWithOrNull(compareBy<VisitEntity> { it.placeId == v.placeId }.thenBy { overlapMs(it.startMs, it.endMs, v.startMs, v.endMs) })
+
+    private suspend fun saved(t: TripEntity): TripEntity? = db.trips().byIdNow(t.id)
+        ?: db.trips().betweenNow(t.startMs, t.endMs).maxByOrNull { overlapMs(it.startMs, it.endMs, t.startMs, t.endMs) }
+
+    private suspend fun editVisit(visit: VisitEntity, change: (VisitEntity) -> VisitEntity) = edit { saved(visit)?.let { db.visits().update(change(it)) } }
+
+    private suspend fun editPlace(id: Long, change: (PlaceEntity) -> PlaceEntity) = edit { db.places().byIdNow(id)?.let { db.places().update(change(it)) } }
+
+    suspend fun reclassifyVisit(visit: VisitEntity, categoryId: Long) = editVisit(visit) { it.copy(categoryOverrideId = categoryId, locked = true) }
+
+    /**
+     * Deletes a visit for good: the time is remembered, or the next detection would put it back.
+     * A visit you added yourself just goes, and whatever was detected there can return.
+     */
+    suspend fun deleteVisit(visit: VisitEntity) = edit {
+        val v = saved(visit) ?: return@edit
+        db.visits().delete(v.id)
+        if (v.source != "manual") db.removed().insertAll(listOf(RemovedEntity(startMs = v.startMs, endMs = v.endMs, fixed = v.fixed)))
+    }
+
+    suspend fun setPlaceCategory(place: PlaceEntity, categoryId: Long) = editPlace(place.id) { it.copy(categoryId = categoryId, categoryUserSet = true) }
+
+    suspend fun setPlacePrivate(place: PlaceEntity, private: Boolean) = editPlace(place.id) { it.copy(isPrivate = private) }
 
     /** Renaming a place "Home" or "Work" also files it there, unless you've picked a category yourself. */
     suspend fun renamePlace(place: PlaceEntity, name: String) {
-        val cat = when (name.lowercase()) { "home" -> 1L; "work" -> 2L; else -> null }
-        db.places().update(
-            if (cat != null && !place.categoryUserSet) place.copy(name = name, categoryId = cat) else place.copy(name = name)
-        )
+        val cat = when (name.lowercase()) { "home" -> CategoryTree.HOME_ID; "work" -> 2L; else -> null }
+        editPlace(place.id) { if (cat != null && !it.categoryUserSet) it.copy(name = name, categoryId = cat) else it.copy(name = name) }
+    }
+
+    /**
+     * Fills in what the map says about a place. Anything you changed while the lookup was running
+     * is kept: a name you gave it, or a category you picked.
+     */
+    suspend fun fillPlace(id: Long, name: String?, categoryPath: List<String>?, osmType: String?, city: String?, country: String?) = edit {
+        val p = db.places().byIdNow(id) ?: return@edit
+        val open = !p.categoryUserSet && (p.categoryId == null || p.categoryId == CategoryTree.OTHER_ID)
+        db.places().update(p.copy(
+            name = if (name != null && p.name.startsWith("Place near ")) name else p.name,
+            categoryId = (if (open) categoryPath?.let { ensurePath(it) } else null) ?: p.categoryId,
+            osmType = osmType ?: p.osmType,
+            // Blank means "looked up, none found", so it isn't asked for again.
+            city = city ?: p.city ?: osmType?.let { "" }, country = country ?: p.country ?: osmType?.let { "" },
+        ))
     }
 
     /** One-off tidy: places already called Home/Work but still filed under Other. */
@@ -75,15 +123,16 @@ class Repository(val db: AppDatabase) {
      * inside the new border are folded into it, so every building on a campus becomes one place.
      * Returns how many places were folded in.
      */
-    suspend fun setPlaceArea(place: PlaceEntity, corners: List<Pair<Double, Double>>): Int {
-        if (corners.size < 3) { db.places().update(place.copy(area = null)); return 0 }
-        val keepPin = app.lifedata.core.Area.contains(corners, place.lat, place.lon)
-        val (lat, lon) = if (keepPin) place.lat to place.lon else app.lifedata.core.Area.centre(corners)
-        db.places().update(place.copy(area = app.lifedata.core.Area.encode(corners), lat = lat, lon = lon))
-        val others = db.places().allNow().filter { it.id != place.id && it.area == null && app.lifedata.core.Area.contains(corners, it.lat, it.lon) }
-        others.forEach { mergePlaces(it, place) }
-        joinVisits(place.id)
-        return others.size
+    suspend fun setPlaceArea(place: PlaceEntity, corners: List<Pair<Double, Double>>): Int = edit {
+        val place = db.places().byIdNow(place.id) ?: return@edit 0
+        if (corners.size < 3) { db.places().update(place.copy(area = null)); return@edit 0 }
+        val keepPin = Area.contains(corners, place.lat, place.lon)
+        val (lat, lon) = if (keepPin) place.lat to place.lon else Area.centre(corners)
+        db.places().update(place.copy(area = Area.encode(corners), lat = lat, lon = lon))
+        val others = db.places().allNow().filter { it.id != place.id && it.area == null && Area.contains(corners, it.lat, it.lon) }
+        others.forEach { merge(it, place.id) }
+        joinVisits(place.id, corners)
+        others.size
     }
 
     /**
@@ -107,49 +156,70 @@ class Repository(val db: AppDatabase) {
     /** A suggested zone: where you sit still longest during visits here, leaving out walks. Returns corners and share of time. */
     suspend fun suggestZone(place: PlaceEntity, days: Int = 30): Pair<List<Pair<Double, Double>>, Double>? {
         val since = System.currentTimeMillis() - days * 86_400_000L
-        val border = app.lifedata.core.Area.decode(place.area)
+        val border = Area.decode(place.area)
         val still = db.visits().allNow().filter { it.placeId == place.id && it.endMs > since }.flatMap { v ->
             val end = minOf(v.endMs, System.currentTimeMillis())
             val pts = db.points().between(v.startMs, end + 1).map { app.lifedata.core.TrackPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps, null) }
             val walks = app.lifedata.core.SiteBreakdown.of(pts, v.startMs, end, emptyList()).walks
-            pts.filter { p -> walks.none { p.timeMs in it.startMs..it.endMs } && (border == null || app.lifedata.core.Area.contains(border, p.lat, p.lon)) }
+            pts.filter { p -> walks.none { p.timeMs in it.startMs..it.endMs } && (border == null || Area.contains(border, p.lat, p.lon)) }
         }
         return app.lifedata.core.BoundarySuggest.zone(still)
     }
 
     /** Adds, redraws or (with no corners) removes a named zone inside a place, e.g. "Desk". */
-    suspend fun setPlaceZone(place: PlaceEntity, oldName: String?, name: String, corners: List<Pair<Double, Double>>) {
-        val fresh = db.places().allNow().firstOrNull { it.id == place.id } ?: place
+    suspend fun setPlaceZone(place: PlaceEntity, oldName: String?, name: String, corners: List<Pair<Double, Double>>) = edit {
+        val fresh = db.places().byIdNow(place.id) ?: return@edit
         val zones = app.lifedata.core.SiteBreakdown.decode(fresh.zones).filter { it.name != oldName && it.name != name }
         val next = if (corners.size >= 3) zones + app.lifedata.core.Zone(app.lifedata.core.SiteBreakdown.clean(name), corners) else zones
         db.places().update(fresh.copy(zones = app.lifedata.core.SiteBreakdown.encode(next).ifBlank { null }))
     }
 
-    /** Back-to-back visits to one place under 45 min apart become one; the walks between are dropped. */
-    private suspend fun joinVisits(placeId: Long) {
+    /**
+     * Back-to-back visits to one place under 45 min apart become one, and the walks between are
+     * dropped. Going out through the border and back is left alone, and so is anything else you
+     * did in between.
+     */
+    private suspend fun joinVisits(placeId: Long, border: List<Pair<Double, Double>>) {
         val visits = db.visits().allNow().filter { it.placeId == placeId }.sortedBy { it.startMs }
         var cur: VisitEntity? = null
         for (v in visits) {
             val c = cur
-            if (c != null && v.startMs - c.endMs in 0 until 45 * 60_000L && c.categoryOverrideId == v.categoryOverrideId) {
+            if (c != null && v.startMs - c.endMs in 0 until DayProcessor.JOIN_GAP_MS && c.categoryOverrideId == v.categoryOverrideId && nothingBetween(c, v, border)) {
                 db.trips().deleteStartingBetween(c.endMs - 60_000, v.startMs)
-                val joined = c.copy(endMs = maxOf(c.endMs, v.endMs), note = listOfNotNull(c.note, v.note).joinToString("\n").ifBlank { null })
+                val joined = c.copy(
+                    endMs = maxOf(c.endMs, v.endMs), note = listOfNotNull(c.note, v.note).joinToString("\n").ifBlank { null },
+                    locked = c.locked || v.locked,
+                    fixed = (c.fixed and VisitEntity.FIXED_START) or (v.fixed and VisitEntity.FIXED_END),
+                )
                 db.visits().update(joined); db.visits().delete(v.id)
                 cur = joined
             } else cur = v
         }
     }
 
+    private suspend fun nothingBetween(a: VisitEntity, b: VisitEntity, border: List<Pair<Double, Double>>): Boolean {
+        if (db.visits().betweenNow(a.endMs, b.startMs).any { it.id != a.id && it.id != b.id }) return false
+        if (db.trips().betweenNow(a.endMs, b.startMs).any { it.source != "auto" }) return false
+        val points = db.points().between(a.endMs, b.startMs).map { GeoPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps) }
+        return !Area.leaves(border, points)
+    }
+
     /** You said how you really travelled; marked manual so re-processing keeps it. */
-    suspend fun setTripMode(trip: app.lifedata.data.TripEntity, mode: app.lifedata.core.TravelMode) =
-        db.trips().update(trip.copy(mode = mode.name, source = if (trip.source == "mileagelog") trip.source else "manual"))
+    suspend fun setTripMode(trip: TripEntity, mode: TravelMode) = edit {
+        val t = saved(trip) ?: return@edit
+        db.trips().update(t.copy(mode = mode.name, source = if (t.source == "mileagelog") t.source else "manual"))
+    }
 
     /**
      * Makes [first] and [second] one trip: the stop between them becomes a pause. Visits in
      * the gap are removed, and the joined trip is marked manual so re-processing keeps it.
+     * Does nothing across a stop longer than [DayProcessor.JOIN_GAP_MS], which is a real visit.
      */
-    suspend fun joinTrips(first: app.lifedata.data.TripEntity, second: app.lifedata.data.TripEntity) {
-        val (a, b) = if (first.startMs <= second.startMs) first to second else second to first
+    suspend fun joinTrips(first: TripEntity, second: TripEntity) = edit {
+        val x = saved(first); val y = saved(second)
+        if (x == null || y == null || x.id == y.id) return@edit
+        val (a, b) = if (x.startMs <= y.startMs) x to y else y to x
+        if (b.startMs - a.endMs > DayProcessor.JOIN_GAP_MS) return@edit
         db.visits().betweenNow(a.endMs - 60_000, b.startMs + 60_000)
             .filter { it.startMs >= a.endMs - 60_000 && it.endMs <= b.startMs + 60_000 }
             .forEach { db.visits().delete(it.id) }
@@ -160,16 +230,16 @@ class Repository(val db: AppDatabase) {
     }
 
     /** Merge [from] into [into]: all its visits move over and [from] is removed. */
-    suspend fun mergePlaces(from: PlaceEntity, into: PlaceEntity) {
+    suspend fun mergePlaces(from: PlaceEntity, into: PlaceEntity) = edit { merge(from, into.id) }
+
+    private suspend fun merge(from: PlaceEntity, intoId: Long) {
+        val into = db.places().byIdNow(intoId) ?: return
         db.visits().movePlace(from.id, into.id)
         db.places().delete(from.id)
         // A spot just next door (GPS drift at home, say) should match [into] from now on too,
         // so widen its catch area to reach it, within reason.
         val d = app.lifedata.core.Geo.distanceM(from.lat, from.lon, into.lat, into.lon)
-        if (into.area == null && d <= 250 && d + 25 > into.radiusM) {
-            val fresh = db.places().allNow().firstOrNull { it.id == into.id } ?: into
-            db.places().update(fresh.copy(radiusM = d + 25))
-        }
+        if (into.area == null && d <= 250 && d + 25 > into.radiusM) db.places().update(into.copy(radiusM = d + 25))
     }
 
     /** Finds or creates a category path such as [Shopping, Supermarkets]; returns the last id. */
@@ -189,39 +259,71 @@ class Repository(val db: AppDatabase) {
     suspend fun addGroup(name: String, parentId: Long, colorArgb: Long): Long =
         db.categories().insert(CategoryEntity(name = name, parentId = parentId, colorArgb = colorArgb))
 
-    suspend fun addManualVisit(placeId: Long, startMs: Long, endMs: Long) =
-        db.visits().insertAll(listOf(VisitEntity(startMs = startMs, endMs = endMs, placeId = placeId, source = "manual", locked = true)))
+    suspend fun addManualVisit(placeId: Long, startMs: Long, endMs: Long) = edit {
+        if (endMs <= startMs) return@edit
+        db.makeRoom(Span(startMs, endMs))
+        db.visits().insertAll(listOf(VisitEntity(startMs = startMs, endMs = endMs, placeId = placeId, source = "manual", locked = true, fixed = VisitEntity.FIXED_BOTH)))
+    }
 
-    /** New start/end times for one visit; the visit is then kept as you set it. */
-    suspend fun setVisitTimes(visit: VisitEntity, startMs: Long, endMs: Long) =
-        db.visits().update(visit.copy(startMs = startMs, endMs = endMs, locked = true))
+    /**
+     * New start/end times for one visit. Only a time you changed is held to what you set; the
+     * other still follows what's detected, so fixing when you arrived doesn't end the visit you're in.
+     */
+    suspend fun setVisitTimes(visit: VisitEntity, startMs: Long, endMs: Long) = edit {
+        val v = saved(visit) ?: return@edit
+        val newStart = startMs != visit.startMs; val newEnd = endMs != visit.endMs
+        val span = Span(if (newStart) startMs else v.startMs, if (newEnd) endMs else v.endMs)
+        if (!newStart && !newEnd || span.ms <= 0) return@edit
+        db.makeRoom(span, except = v.id)
+        db.visits().update(v.copy(startMs = span.startMs, endMs = span.endMs, locked = true,
+            fixed = v.fixed or (if (newStart) VisitEntity.FIXED_START else 0) or (if (newEnd) VisitEntity.FIXED_END else 0)))
+        // You weren't here in the part you cut off, so detection mustn't put it back.
+        db.removed().insertAll(listOfNotNull(
+            RemovedEntity(startMs = v.startMs, endMs = minOf(span.startMs, v.endMs), fixed = VisitEntity.FIXED_END or (v.fixed and VisitEntity.FIXED_START)).takeIf { newStart },
+            RemovedEntity(startMs = maxOf(span.endMs, v.startMs), endMs = maxOf(v.endMs, visit.endMs), fixed = VisitEntity.FIXED_START or (v.fixed and VisitEntity.FIXED_END)).takeIf { newEnd },
+        ).filter { it.endMs > it.startMs })
+    }
 
-    /** Cuts one visit into two at [atMs]; both halves are kept as you set them. */
-    suspend fun splitVisit(visit: VisitEntity, atMs: Long) {
-        if (atMs <= visit.startMs || atMs >= visit.endMs) return
-        db.visits().update(visit.copy(endMs = atMs, locked = true))
-        db.visits().insertAll(listOf(visit.copy(id = 0, startMs = atMs, locked = true, source = "manual")))
+    /** Cuts one visit into two at [atMs]; both halves are kept, joined at the time you picked. */
+    suspend fun splitVisit(visit: VisitEntity, atMs: Long) = edit {
+        val v = saved(visit) ?: return@edit
+        val end = if (v.fixed and VisitEntity.FIXED_END != 0) v.endMs else maxOf(v.endMs, visit.endMs)
+        if (atMs <= v.startMs || atMs >= end) return@edit
+        db.visits().update(v.copy(endMs = atMs, locked = true, fixed = v.fixed or VisitEntity.FIXED_END))
+        db.visits().insertAll(listOf(v.copy(id = 0, startMs = atMs, endMs = end, note = null, locked = true, fixed = v.fixed or VisitEntity.FIXED_START)))
     }
 
     /** Says this visit was really at another place (only this visit, not the whole place). */
-    suspend fun changeVisitPlace(visit: VisitEntity, placeId: Long) =
-        db.visits().update(visit.copy(placeId = placeId, categoryOverrideId = null, locked = true))
+    suspend fun changeVisitPlace(visit: VisitEntity, placeId: Long) = editVisit(visit) { it.copy(placeId = placeId, categoryOverrideId = null, locked = true) }
 
     /** A brand new place from a point on the map, so a missed visit can be added there. */
     suspend fun addPlace(name: String, lat: Double, lon: Double, categoryId: Long?): Long =
         db.places().insert(PlaceEntity(name = name, lat = lat, lon = lon, radiusM = 75.0, categoryId = categoryId, categoryUserSet = categoryId != null))
 
-    suspend fun setNote(visit: VisitEntity, note: String?) =
-        db.visits().update(visit.copy(note = note?.trim()?.ifBlank { null }))
+    suspend fun setNote(visit: VisitEntity, note: String?) = editVisit(visit) { it.copy(note = note?.trim()?.ifBlank { null }) }
 
     // ---- Data controls ----------------------------------------------------------------------
 
-    /** Removes everything recorded on one day (visits and trips that start that day, and raw points). */
-    suspend fun deleteDay(fromMs: Long, toMs: Long) {
-        db.visits().deleteStartingBetween(fromMs, toMs)
+    /**
+     * Removes everything recorded on one day: its visits (the part of an overnight stay that falls
+     * on another day is kept), trips that start that day, and raw points. The day is remembered,
+     * so a stay either side isn't stretched across it and its car trips aren't imported again.
+     */
+    suspend fun deleteDay(fromMs: Long, toMs: Long) = edit {
+        val day = Span(fromMs, minOf(toMs, System.currentTimeMillis()))
+        if (day.ms <= 0) return@edit
+        db.makeRoom(day, dropCovered = true)
+        rememberCarTrips(db.trips().betweenNow(fromMs, toMs).filter { it.startMs >= fromMs })
         db.trips().deleteStartingBetween(fromMs, toMs)
         db.points().deleteBetween(fromMs, toMs)
         db.activities().deleteBetween(fromMs, toMs)
+        db.removed().insertAll(listOf(RemovedEntity(startMs = day.startMs, endMs = day.endMs)))
+    }
+
+    private suspend fun rememberCarTrips(trips: List<TripEntity>) {
+        val known = db.removed().externalIds().toSet()
+        db.removed().insertAll(trips.filter { it.externalId != null && it.externalId !in known }
+            .map { RemovedEntity(startMs = it.startMs, endMs = it.endMs, externalId = it.externalId) })
     }
 
     /** Raw GPS points older than [days] are deleted; visits and trips are kept. 0 = keep forever. */
@@ -229,7 +331,13 @@ class Repository(val db: AppDatabase) {
         if (days > 0) db.points().deleteOlderThan(System.currentTimeMillis() - days * 86_400_000L)
     }
 
-    suspend fun deleteEverything() { db.clearAllTables(); seedIfEmpty() }
+    /** Only the ids of deleted car trips outlive this, so the mileage app's trips don't come straight back. */
+    suspend fun deleteEverything() = dataLock.withLock {
+        val car = db.trips().allNow().mapNotNull { it.externalId } + db.removed().externalIds()
+        db.clearAllTables()
+        seedIfEmpty()
+        db.removed().insertAll(car.distinct().map { RemovedEntity(startMs = 0, endMs = 0, externalId = it) })
+    }
 
     // ---- Export -----------------------------------------------------------------------------
 
@@ -251,11 +359,14 @@ class Repository(val db: AppDatabase) {
         return (visits + trips).sortedBy { it.startMs }
     }
 
-    /** Raw points for GPX, with anything inside a private zone left out. */
+    /** Raw points for GPX, with anything in or near a private place left out, right out to its border. */
     suspend fun exportPoints(from: Long = 0, to: Long = Long.MAX_VALUE): List<GeoPoint> {
-        val privates = db.places().allNow().filter { it.isPrivate }
+        val privates = db.places().allNow().filter { it.isPrivate }.map { it to Area.decode(it.area) }
         return db.points().between(from, to).map { GeoPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps) }
-            .filter { p -> privates.none { z -> app.lifedata.core.Geo.distanceM(p.lat, p.lon, z.lat, z.lon) <= z.radiusM + 50 } }
+            .filter { p -> privates.none { (z, border) ->
+                app.lifedata.core.Geo.distanceM(p.lat, p.lon, z.lat, z.lon) <= z.radiusM + 50 ||
+                    border != null && (Area.contains(border, p.lat, p.lon) || Area.distanceToEdgeM(border, p.lat, p.lon) <= 50)
+            } }
     }
 }
 
@@ -263,3 +374,27 @@ fun GoalEntity.toGoal() = Goal(
     id, runCatching { GoalKind.valueOf(kind) }.getOrDefault(GoalKind.TIME), target, categoryId,
     mode?.let { runCatching { TravelMode.valueOf(it) }.getOrNull() }, atMost,
 )
+
+
+/**
+ * Clears [span] for something you've said happened then: visits that overlap it are cut back to
+ * the parts outside it, instead of being lost. A note stays with the first part. A visit you
+ * corrected that lies wholly inside is left alone unless [dropCovered]. Call with [dataLock] held.
+ */
+internal suspend fun AppDatabase.makeRoom(span: Span, except: Long? = null, dropCovered: Boolean = false) {
+    for (v in visits().betweenNow(span.startMs, span.endMs)) {
+        if (v.id == except) continue
+        val parts = Spans.subtract(v.span, listOf(span))
+        if (parts.isEmpty()) { if (dropCovered || !v.isKept) visits().delete(v.id); continue }
+        val rows = parts.mapIndexed { i, p ->
+            // The cut edge is one you set; the other follows detection if it did before.
+            val cut = (if (p.startMs != v.startMs) VisitEntity.FIXED_START else 0) or (if (p.endMs != v.endMs) VisitEntity.FIXED_END else 0)
+            v.copy(id = if (i == 0) v.id else 0, startMs = p.startMs, endMs = p.endMs, note = v.note.takeIf { i == 0 }, fixed = if (v.isKept) v.fixed or cut else 0)
+        }
+        visits().update(rows.first())
+        visits().insertAll(rows.drop(1))
+    }
+    // Walking about during a visit isn't a trip.
+    trips().betweenNow(span.startMs, span.endMs)
+        .filter { it.source == "auto" && it.startMs >= span.startMs && it.endMs <= span.endMs }.forEach { trips().delete(it.id) }
+}

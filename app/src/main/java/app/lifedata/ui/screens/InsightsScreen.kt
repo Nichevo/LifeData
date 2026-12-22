@@ -284,8 +284,11 @@ private fun HeatView(vm: MainViewModel, entries: List<app.lifedata.core.TimeEntr
     val sizes = listOf("Fine, ~75 m" to 75.0, "Street, 300 m" to 300.0, "Suburb, 1.5 km" to 1500.0)
     var period by rememberSaveable { mutableIntStateOf(1) }
     var size by rememberSaveable { mutableIntStateOf(0) }
-    val cells by produceState<List<app.lifedata.core.HexCell>?>(null, entries, places, period, size) {
-        value = null
+    // The visit you're in grows every minute; that alone isn't worth redrawing the map for.
+    val worked = remember { intArrayOf(-1, -1) }
+    val cells by produceState<List<app.lifedata.core.HexCell>?>(null, entries.size, places, period, size) {
+        if (worked[0] != period || worked[1] != size) value = null
+        worked[0] = period; worked[1] = size
         value = withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis()
             val from = now - periods[period].second * 86_400_000L
@@ -311,7 +314,7 @@ private fun HeatView(vm: MainViewModel, entries: List<app.lifedata.core.TimeEntr
     val list = cells
     Box(Modifier.fillMaxWidth().height(480.dp).padding(top = 6.dp).clip(RoundedCornerShape(16.dp))) {
         app.lifedata.ui.DayMap(route = emptyList(), pins = emptyList(), modifier = Modifier.fillMaxSize(),
-            hexes = list.orEmpty().map { it.corners to heatColor(it.rank) })
+            hexes = list.orEmpty().map { it.corners to heatColor(it.rank) }, fitKey = period)
         if (list == null) Text("Working it out…", Modifier.align(Alignment.Center).background(Color.White, RoundedCornerShape(8.dp)).padding(8.dp), color = Quiet)
     }
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {

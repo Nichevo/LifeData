@@ -3,6 +3,7 @@ package app.lifedata.data
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import app.lifedata.core.Span
 
 /** Raw location fix. Kept so visits can be recomputed and exported as GPX. */
 @Entity(tableName = "points", indices = [Index("timeMs")])
@@ -65,6 +66,38 @@ data class VisitEntity(
     val locked: Boolean = false,
     /** Your own note about this visit. */
     val note: String? = null,
+    /**
+     * Which times you set yourself (see [FIXED_START] and [FIXED_END]). The others still follow
+     * what is detected, so correcting the visit you're in doesn't stop it counting.
+     */
+    val fixed: Int = 0,
+) {
+    /** Detection works around these instead of replacing them. */
+    val isKept: Boolean get() = locked || note != null || source != "auto"
+    val span: Span get() = Span(startMs, endMs)
+
+    companion object {
+        const val FIXED_START = 1
+        const val FIXED_END = 2
+        const val FIXED_BOTH = 3
+    }
+}
+
+/**
+ * Something you deleted that would otherwise come back: a stretch of time where detection must
+ * not put a visit, or (with [externalId]) a car trip not to import again.
+ */
+@Entity(tableName = "removed")
+data class RemovedEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val startMs: Long,
+    val endMs: Long,
+    /**
+     * As for visits: an edge not fixed follows the detected stay, so a visit deleted while you're
+     * still there stays deleted until you leave.
+     */
+    val fixed: Int = VisitEntity.FIXED_BOTH,
+    val externalId: String? = null,
 )
 
 @Entity(tableName = "trips", indices = [Index("startMs")])
@@ -74,14 +107,26 @@ data class TripEntity(
     val endMs: Long,
     val distanceM: Double,
     val mode: String,
-    val source: String = "auto", // auto | manual | mileagelog
+    val source: String = "auto", // auto | manual | import | mileagelog
     /** For trips imported from another app: its id, the revision we read, and a short label. */
     val externalId: String? = null,
     val revision: String? = null,
     val title: String? = null,
     /** The imported trip's details (without its GPS track), shown on the trip screen. */
     val extJson: String? = null,
-)
+) {
+    /**
+     * The fixes that trace this trip. The mileage app and the phone both record a car trip; joining
+     * the two up would zigzag between them, so only one is used: the mileage app's own for its trips.
+     */
+    fun track(points: List<PointEntity>): List<PointEntity> {
+        val during = points.filter { it.timeMs in startMs..endMs }
+        val (car, phone) = during.partition { it.source == MILEAGE }
+        return if (source == MILEAGE && car.size >= 2) car else phone
+    }
+
+    companion object { const val MILEAGE = "mileagelog" }
+}
 
 /** Android activity-recognition transitions, used to label trips (walk, car, bike). */
 @Entity(tableName = "activities", indices = [Index("timeMs")])

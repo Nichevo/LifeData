@@ -17,7 +17,7 @@ class VisitDetector(
     private val departureGapMs: Long = 10 * 60_000L,
 ) {
     fun detect(input: List<GeoPoint>): List<Segment> {
-        val points = input.filter { it.accuracyM <= maxAccuracyM }.sortedBy { it.timeMs }
+        val points = dropStrays(input.filter { it.accuracyM <= maxAccuracyM }.sortedBy { it.timeMs })
         if (points.isEmpty()) return emptyList()
 
         val segments = mutableListOf<Segment>()
@@ -65,6 +65,27 @@ class VisitDetector(
             out[k + 1] = t.copy(startMs = leftAt, distanceM = Geo.pathLengthM(rest),
                 mode = TravelModes.guess(Geo.pathLengthM(rest), t.endMs - leftAt, rest), points = rest)
         }
+        return out
+    }
+
+    /**
+     * Leaves out a lone fix that jumps away and straight back, which is a bad Wi-Fi or GPS fix
+     * rather than a trip. A longer jump only counts as bad when nobody could have travelled it,
+     * so one fix from a real there-and-back outing is kept.
+     */
+    private fun dropStrays(points: List<GeoPoint>): List<GeoPoint> {
+        if (points.size < 3) return points
+        val out = ArrayList<GeoPoint>(points.size)
+        out += points.first()
+        for (i in 1 until points.lastIndex) {
+            val a = out.last(); val p = points[i]; val b = points[i + 1]
+            val there = Geo.distanceM(a, p); val back = Geo.distanceM(p, b)
+            val jumped = there > stayRadiusM && back > stayRadiusM && Geo.distanceM(a, b) <= stayRadiusM / 2
+            val secs = minOf(p.timeMs - a.timeMs, b.timeMs - p.timeMs) / 1000.0
+            if (jumped && (minOf(there, back) <= STRAY_M || minOf(there, back) / secs.coerceAtLeast(1.0) > IMPOSSIBLE_MPS)) continue
+            out += p
+        }
+        out += points.last()
         return out
     }
 
@@ -155,9 +176,29 @@ class VisitDetector(
         }
         return out
     }
+
+    private companion object {
+        const val STRAY_M = 500.0
+        const val IMPOSSIBLE_MPS = 70.0
+    }
 }
 
 object TravelModes {
+    /**
+     * The activity that took up most of a trip. [events] are (time, activity) pairs, each lasting
+     * until the next, in time order; a null activity (such as standing still) counts for nothing.
+     * Going by time means a drive that ends with a walk to the door is still a drive.
+     */
+    fun mainActivity(events: List<Pair<Long, TravelMode?>>, startMs: Long, endMs: Long): TravelMode? {
+        val totals = HashMap<TravelMode, Long>()
+        events.forEachIndexed { i, (at, mode) ->
+            if (mode == null) return@forEachIndexed
+            val until = events.getOrNull(i + 1)?.first ?: endMs
+            totals.merge(mode, (minOf(until, endMs) - maxOf(at, startMs)).coerceAtLeast(0), Long::plus)
+        }
+        return totals.filterValues { it > 0 }.maxByOrNull { it.value }?.key
+    }
+
     /** Rough guess from speed, used when Android's activity recognition gave no answer. */
     fun guess(distanceM: Double, durationMs: Long, points: List<GeoPoint>): TravelMode {
         if (durationMs <= 0) return TravelMode.UNKNOWN
@@ -185,7 +226,7 @@ object TravelModes {
             TravelMode.DRIVING, TravelMode.BUS, TravelMode.TRAIN ->
                 if (avgKmh < 7 && topKmh < 20) (if (avgKmh > 0.3) TravelMode.WALKING else bySpeed) else activity
             TravelMode.WALKING, TravelMode.RUNNING ->
-                if (avgKmh > 20) bySpeed else if (activity == TravelMode.WALKING && avgKmh in 7.5..20.0 && topKmh < 25) TravelMode.RUNNING else activity
+                if (avgKmh > 20) bySpeed else if (activity == TravelMode.WALKING && avgKmh >= 7.5) (if (topKmh < 25) TravelMode.RUNNING else bySpeed) else activity
             TravelMode.CYCLING -> if (avgKmh > 45) bySpeed else if (avgKmh < 4) TravelMode.WALKING else activity
             else -> activity
         }
