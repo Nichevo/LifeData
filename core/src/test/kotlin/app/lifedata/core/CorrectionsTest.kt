@@ -52,9 +52,9 @@ class CorrectionsTest {
     }
 
     @Test fun `a corrected visit doesn't run on into the next stay`() {
-        // The held visit ends a minute after the next stay is now seen to begin.
+        // It was saved as ending a minute after the next stay is now seen to begin.
         val h = Corrections.follow(listOf(held(1, span(0, 62), startOpen = true, endOpen = true)), listOf(span(0, 60), span(61, 300)))
-        assertEquals(span(0, 62), h.single().span)
+        assertEquals(span(0, 60), h.single().span)
     }
 
     @Test fun `a visit swallowed by a longer stay doesn't take it over`() {

@@ -75,7 +75,7 @@ object Corrections {
     private const val SAME_EDGE_MS = 10 * 60_000L
 
     /**
-     * Moves the open edges of [held] out to the edges of the detected stay each one belongs to,
+     * Moves the open edges of [held] to the edges of the detected stay each one belongs to,
      * never into another held span. A held span swallowed whole by a much longer stay is left as
      * it is: it was a separate visit when you corrected it, and mustn't take over the longer one.
      */
@@ -98,6 +98,9 @@ object Corrections {
                 val prev = others.filter { it.endMs <= start }.maxOfOrNull { it.endMs } ?: Long.MIN_VALUE
                 start = maxOf(stay.startMs, prev)
             }
+            // The last few minutes saved while you were still there can turn out to be you walking off.
+            if (h.endOpen && end - stay.endMs in 1..SAME_EDGE_MS && stay.endMs > start) end = stay.endMs
+            if (h.startOpen && stay.startMs - start in 1..SAME_EDGE_MS && stay.startMs < end) start = stay.startMs
             out[i] = h.copy(span = Span(start, end))
         }
         return out

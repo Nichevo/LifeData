@@ -63,8 +63,9 @@ class Repository(val db: AppDatabase) {
     private fun overlapMs(aStart: Long, aEnd: Long, bStart: Long, bEnd: Long) = minOf(aEnd, bEnd) - maxOf(aStart, bStart)
 
     private suspend fun saved(v: VisitEntity): VisitEntity? = db.visits().byIdNow(v.id)
-        ?: db.visits().betweenNow(v.startMs, v.endMs).maxWithOrNull(
-            compareBy<VisitEntity> { it.placeId == v.placeId }.thenBy { overlapMs(it.startMs, it.endMs, v.startMs, v.endMs) })
+        ?: db.visits().betweenNow(v.startMs, v.endMs)
+            .filter { overlapMs(it.startMs, it.endMs, v.startMs, v.endMs) * 2 >= minOf(it.endMs - it.startMs, v.endMs - v.startMs) }
+            .maxWithOrNull(compareBy<VisitEntity> { it.placeId == v.placeId }.thenBy { overlapMs(it.startMs, it.endMs, v.startMs, v.endMs) })
 
     private suspend fun saved(t: TripEntity): TripEntity? = db.trips().byIdNow(t.id)
         ?: db.trips().betweenNow(t.startMs, t.endMs).maxByOrNull { overlapMs(it.startMs, it.endMs, t.startMs, t.endMs) }

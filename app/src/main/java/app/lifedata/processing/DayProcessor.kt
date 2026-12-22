@@ -96,10 +96,11 @@ class DayProcessor(private val db: AppDatabase, private val zone: ZoneId = ZoneI
         val edge = fromMs - PAD_MS
         var lastStay = db.visits().betweenNow(edge - DAY_MS, edge + 1).maxByOrNull { it.endMs }?.startMs ?: edge
         // A stay you split or added a visit to is in several pieces: go back to where it began.
-        repeat(20) {
+        while (lastStay > edge - 14 * DAY_MS) {
             val from = lastStay - 60_000L; val to = lastStay + 60_000L
-            lastStay = minOf(lastStay, db.visits().betweenNow(from, to).minOfOrNull { it.startMs } ?: lastStay,
-                db.removed().spansBetween(from, to).minOfOrNull { it.startMs } ?: lastStay)
+            val earlier = (db.visits().betweenNow(from, to).map { it.startMs } + db.removed().spansBetween(from, to).map { it.startMs }).minOrNull() ?: break
+            if (earlier >= lastStay) break
+            lastStay = earlier
         }
         val tripAcross = db.trips().betweenNow(edge, edge + 1).minOfOrNull { it.startMs } ?: edge
         // When re-checking the past, stop at the end of whatever was going on at toMs, and look a
