@@ -6,6 +6,7 @@ import app.lifedata.core.AutoCategorise
 import app.lifedata.core.CategoryTree
 import app.lifedata.core.Corrections
 import app.lifedata.core.Covered
+import app.lifedata.core.Gaps
 import app.lifedata.core.GeoPoint
 import app.lifedata.core.GoogleTimelineImport
 import app.lifedata.core.Held
@@ -111,7 +112,8 @@ class DayProcessor(private val db: AppDatabase, private val zone: ZoneId = ZoneI
             db.trips().betweenNow(toMs - 1, toMs + 1).filter { it.source == "auto" }.maxOfOrNull { it.endMs } ?: toMs)
         val readTo = if (past) minOf(cutoff + DAY_MS, now) else toMs
         val raw = db.points().between(minOf(lastStay, tripAcross, edge), readTo)
-        val segments = detector.detect(raw.map { it.toGeo() }).filter { it.startMs < cutoff }
+        val outages = db.outages().between(raw.firstOrNull()?.timeMs ?: return, readTo).map { Span(it.startMs, it.endMs) }
+        val segments = Gaps.split(raw.map { it.toGeo() }, outages).flatMap { detector.detect(it) }.filter { it.startMs < cutoff }
         val firstStart = segments.firstOrNull()?.startMs ?: return
         val until = maxOf(readTo, segments.maxOf { it.endMs })
 

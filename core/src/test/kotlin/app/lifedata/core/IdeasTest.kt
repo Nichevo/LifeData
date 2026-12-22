@@ -57,6 +57,26 @@ class IdeasTest {
         assertEquals(LocalDate.of(2025, 1, 1), r.step(monday, Period.YEAR, -1))
     }
 
+    private fun names(p: Period, d: LocalDate, today: LocalDate) = Rollups(CategoryTree(CategoryTree.DEFAULTS), zone).let { PeriodNames(p, it.rangeContaining(d, p), it.rangeContaining(today, p)) }
+
+    @Test fun `periods are named as you'd say them`() {
+        val today = LocalDate.of(2026, 12, 22)
+        val nov = names(Period.MONTH, LocalDate.of(2026, 11, 9), today)
+        assertEquals(listOf("November 2026", "Last month", "in November 2026", "all of October", "October"), listOf(nov.title, nov.ago, nov.during, nov.comparedWith, nov.previous))
+        val now = names(Period.WEEK, today, today)
+        assertEquals(listOf("21 to 27 December 2026", "This week", "this week", "the same point last week", "last week"), listOf(now.title, now.ago, now.during, now.comparedWith, now.previous))
+        assertEquals("29 Dec 2025 to 4 Jan 2026", names(Period.WEEK, LocalDate.of(2026, 1, 1), today).title)
+        assertEquals("3 weeks ago", names(Period.WEEK, today.minusWeeks(3), today).ago)
+        assertEquals("all of 2024", names(Period.YEAR, LocalDate.of(2025, 5, 5), today).comparedWith)
+    }
+
+    @Test fun `a finished month is compared with all of the one before`() {
+        val r = Rollups(CategoryTree(CategoryTree.DEFAULTS), zone)
+        val e = listOf(TimeEntry(at(LocalDate.of(2026, 10, 31), 10), at(LocalDate.of(2026, 10, 31), 12), 5, 50))
+        val t = r.totals(e, LocalDate.of(2026, 11, 5), Period.MONTH, upToMs = at(12)).first { it.category.id == 5L }
+        assertEquals(2 * hour, t.previousMs)
+    }
+
     // ---- Routes ---------------------------------------------------------------------------------
 
     /** Home to work on [days] weekdays, leaving at 8:00 and taking [mins] each time. */

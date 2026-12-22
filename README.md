@@ -6,7 +6,8 @@ An Android app that records where you go and how you spend your time, automatica
 - **Where the time went:** a daily donut that rolls up into week, month and year totals, with the change against the previous period and a chart of each category over time.
 - **Drill down and fix things:** Shopping › Supermarkets › each supermarket › each visit. Reclassify a visit or a whole place, rename, merge places, or mark a private zone.
 - **Battery-friendly:** GPS runs only while you're moving. When you're still, a geofence and the phone's low-power motion sensor do the watching.
-- **Your data, open formats:** everything lives on the phone. Export CSV, GeoJSON or GPX. Import your old Google Timeline. Dropbox sync is planned.
+- **Honest about gaps:** time when recording was off shows as "Not recorded", with the likely answers a tap away. If recording stops, you get an alert.
+- **Your data, open formats:** everything lives on the phone. Export CSV, GeoJSON or GPX. Import your old Google Timeline. Optional Dropbox sync copies the exports there, plus encrypted backups for each of the last 7 days and 6 months.
 
 ## Install a test build
 

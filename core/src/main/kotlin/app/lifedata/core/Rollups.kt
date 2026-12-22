@@ -79,7 +79,8 @@ class Rollups(
      * Totals for the children of [parentId] (or the top-level categories when null).
      * Time recorded against a deeper group counts toward the child that contains it.
      * [upTo] caps the current period at "now", and the previous period is capped at
-     * the same offset so a part-finished week is compared fairly.
+     * the same offset so a part-finished week is compared fairly. A finished period is compared
+     * with all of the one before, even when that was a longer month.
      */
     fun totals(
         entries: List<TimeEntry>,
@@ -92,7 +93,7 @@ class Rollups(
         val prev = previous(cur, period)
         val curEnd = upToMs?.coerceAtMost(cur.endMs(zone)) ?: cur.endMs(zone)
         val elapsed = curEnd - cur.startMs(zone)
-        val prevEnd = (prev.startMs(zone) + elapsed).coerceAtMost(prev.endMs(zone))
+        val prevEnd = if (curEnd == cur.endMs(zone)) prev.endMs(zone) else (prev.startMs(zone) + elapsed).coerceAtMost(prev.endMs(zone))
 
         val nodes = if (parentId == null) tree.roots() else tree.childrenOf(parentId)
         return nodes.map { node ->
@@ -125,18 +126,6 @@ class Rollups(
             val s = r.startMs(zone); val e = r.endMs(zone)
             HistoryBar(r, mine.sumOf { clipMs(it, s, e) }, mine.count { it.startMs in s until e })
         }
-
-    /** The last [count] periods' totals for one category, oldest first. */
-    fun history(entries: List<TimeEntry>, date: LocalDate, period: Period, categoryId: Long, count: Int): List<Pair<PeriodRange, Long>> {
-        val inCat = entries.filter { tree.isWithin(it.categoryId, categoryId) }
-        val out = ArrayList<Pair<PeriodRange, Long>>(count)
-        var r = rangeContaining(date, period)
-        repeat(count) {
-            out += r to inCat.sumOf { overlapMs(it, r) }
-            r = previous(r, period)
-        }
-        return out.reversed()
-    }
 
     private fun clipMs(e: TimeEntry, start: Long, end: Long) =
         (minOf(e.endMs, end) - maxOf(e.startMs, start)).coerceAtLeast(0)

@@ -3,6 +3,7 @@ package app.lifedata.sync
 import android.content.Context
 import app.lifedata.BuildConfig
 import app.lifedata.LifeDataApp
+import app.lifedata.core.BackupPlan
 import app.lifedata.core.Exporters
 import app.lifedata.data.AppDatabase
 import app.lifedata.data.copyBytes
@@ -25,6 +26,7 @@ import java.time.format.DateTimeFormatter
  *   exports/lifedata.csv, exports/lifedata.geojson  - everything, rewritten each sync
  *   gpx/YYYY-MM-DD.gpx                              - one route file per day (last 7 days)
  *   backup/lifedata-backup.ldbak                    - encrypted full database (if a passphrase is set)
+ *   backup/daily/, backup/monthly/                  - the first backup of each day and month, kept for a week and half a year
  *   backup/older/                                   - backups from another phone or an earlier install, kept as they were
  * The phone stays the master copy; Dropbox gets copies.
  */
@@ -94,6 +96,7 @@ class DropboxSync(private val context: Context) {
             if (!prefs.backupLinked) setAside(c)
             upload(c, BACKUP_PATH, sealed)
             prefs.backupLinked = true
+            runCatching { keepDated(c, today) }
             true
         } ?: false
         runCatching { MileageLogImport(context).run() }
@@ -110,28 +113,45 @@ class DropboxSync(private val context: Context) {
         c.files().moveV2Builder(BACKUP_PATH, "$OLDER_FOLDER/lifedata-backup-$made.ldbak").withAutorename(true).start()
     }
 
+    /**
+     * Keeps a dated copy, made inside Dropbox so nothing is uploaded twice. With these, a mistake
+     * that has already been synced can still be undone by restoring an earlier day.
+     */
+    private fun keepDated(c: DbxClientV2, today: LocalDate) {
+        for ((folder, name) in listOf(DAILY_FOLDER to BackupPlan.dayName(today), MONTHLY_FOLDER to BackupPlan.monthName(today))) {
+            val have = filesIn(c, folder).map { it.name }
+            if (name !in have) c.files().copyV2(BACKUP_PATH, "$folder/$name")
+            BackupPlan.expired(have + name).forEach { c.files().deleteV2("$folder/$it") }
+        }
+    }
+
+    private fun filesIn(c: DbxClientV2, folder: String): List<FileMetadata> = try {
+        var page = c.files().listFolder(folder)
+        val found = page.entries.toMutableList()
+        while (page.hasMore) { page = c.files().listFolderContinue(page.cursor); found += page.entries }
+        found.filterIsInstance<FileMetadata>()
+    } catch (e: ListFolderErrorException) {
+        if (e.errorValue.isPath && e.errorValue.pathValue.isNotFound) emptyList() else throw e
+    }
+
     private fun backupIn(c: DbxClientV2): FileMetadata? = try {
         c.files().getMetadata(BACKUP_PATH) as? FileMetadata
     } catch (e: GetMetadataErrorException) {
         if (e.errorValue.isPath && e.errorValue.pathValue.isNotFound) null else throw e
     }
 
-    /** A backup in Dropbox, by its Dropbox file [id]. [current] is the one each sync updates; the rest were set aside. */
-    data class Backup(val id: String, val savedMs: Long, val sizeBytes: Long, val current: Boolean)
+    /** A backup in Dropbox, by its Dropbox file [id]. [current] is the one each sync updates; [setAside] ones came from another phone or install. */
+    data class Backup(val id: String, val savedMs: Long, val sizeBytes: Long, val current: Boolean, val setAside: Boolean)
 
     /** Every backup there is to restore, the current one first, then newest to oldest. */
     fun backups(): List<Backup> {
         val c = client()
-        val older = try {
-            var page = c.files().listFolder(OLDER_FOLDER)
-            val found = page.entries.toMutableList()
-            while (page.hasMore) { page = c.files().listFolderContinue(page.cursor); found += page.entries }
-            found.filterIsInstance<FileMetadata>()
-        } catch (e: ListFolderErrorException) {
-            if (e.errorValue.isPath && e.errorValue.pathValue.isNotFound) emptyList() else throw e
-        }
-        fun FileMetadata.toBackup(current: Boolean) = Backup(id, serverModified.time, size, current)
-        return listOfNotNull(backupIn(c)?.toBackup(true)) + older.map { it.toBackup(false) }.sortedByDescending { it.savedMs }
+        fun FileMetadata.toBackup(current: Boolean = false, setAside: Boolean = false) = Backup(id, serverModified.time, size, current, setAside)
+        val now = backupIn(c)
+        // The day's and the month's copy of the same backup are only worth listing once.
+        val dated = (filesIn(c, DAILY_FOLDER) + filesIn(c, MONTHLY_FOLDER)).filter { it.contentHash == null || it.contentHash != now?.contentHash }
+            .distinctBy { it.contentHash ?: it.id }.map { it.toBackup() }
+        return listOfNotNull(now?.toBackup(current = true)) + (dated + filesIn(c, OLDER_FOLDER).map { it.toBackup(setAside = true) }).sortedByDescending { it.savedMs }
     }
 
     /**
@@ -173,6 +193,8 @@ class DropboxSync(private val context: Context) {
 
     companion object {
         const val BACKUP_PATH = "/backup/lifedata-backup.ldbak"
+        private const val DAILY_FOLDER = "/backup/daily"
+        private const val MONTHLY_FOLDER = "/backup/monthly"
         private const val OLDER_FOLDER = "/backup/older"
         private val OLDER_NAME = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm")
     }

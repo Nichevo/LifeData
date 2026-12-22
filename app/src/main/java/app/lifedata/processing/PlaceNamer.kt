@@ -31,6 +31,7 @@ class PlaceNamer(private val context: Context, private val repo: Repository) {
             runCatching { name(p) }
             delay(1_100) // Nominatim usage policy: at most 1 request per second
         }
+        runCatching { PlaceZones.fill(repo.db) }
     }
 
     private suspend fun name(p: PlaceEntity) {

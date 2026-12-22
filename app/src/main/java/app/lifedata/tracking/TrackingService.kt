@@ -22,6 +22,7 @@ import app.lifedata.LifeDataApp
 import app.lifedata.widget.WidgetUpdater
 import app.lifedata.R
 import app.lifedata.core.Geo
+import app.lifedata.data.OutageEntity
 import app.lifedata.data.PointEntity
 import app.lifedata.ui.MainActivity
 import com.google.android.gms.location.ActivityRecognition
@@ -37,6 +38,7 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import app.lifedata.core.Area
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -61,6 +63,7 @@ class TrackingService : LifecycleService() {
             store(locs)
             if (locs.isEmpty()) return
             lastHeardMs = SystemClock.elapsedRealtime()
+            prefs.lastSeenMs = System.currentTimeMillis()
             locs.forEach { recent.addLast(it) }
             while (recent.size > 60) recent.removeFirst()
             if (prefs.mode == MODE_MOVING && looksStopped()) goStill(locs.last())
@@ -107,6 +110,21 @@ class TrackingService : LifecycleService() {
         )
     }
 
+    /** Set once recording is really under way, not just asked for. */
+    private var recording = false
+    private var savingOutage: Job? = null
+
+    /** Notes the time since the recorder last ran, whether you switched it off or Android stopped it. */
+    private fun started() {
+        if (recording) return
+        recording = true
+        val now = System.currentTimeMillis()
+        val since = prefs.lastSeenMs
+        if (since > 0 && now - since >= OUTAGE_MS) savingOutage = app.appScope.launch { app.db.outages().insert(OutageEntity(startMs = since, endMs = now)) }
+        prefs.lastSeenMs = now
+        RecorderCheck.clear(this)
+    }
+
     override fun onCreate() {
         super.onCreate()
         running = true
@@ -124,6 +142,7 @@ class TrackingService : LifecycleService() {
             return START_NOT_STICKY
         }
         prefs.enabled = true
+        started()
         when (intent?.action) {
             ACTION_MOVING -> goMoving()
             ACTION_STILL -> settle()
@@ -211,6 +230,7 @@ class TrackingService : LifecycleService() {
         geofencing.addGeofences(req, geofencePendingIntent())
         // We've just arrived somewhere: turn the morning's points into visits and trips.
         app.appScope.launch {
+            savingOutage?.join()
             val now = System.currentTimeMillis()
             val from = prefs.lastProcessedMs.takeIf { it > 0 } ?: (now - 24 * 3_600_000L)
             app.processor.processWindow(from, now)
@@ -273,6 +293,7 @@ class TrackingService : LifecycleService() {
 
     override fun onDestroy() {
         running = false
+        if (recording) prefs.lastSeenMs = System.currentTimeMillis()
         stopSettling()
         getSystemService(AlarmManager::class.java).cancel(quietCheck)
         fused.removeLocationUpdates(callback)
@@ -315,6 +336,8 @@ class TrackingService : LifecycleService() {
         private const val FRESH_MS = 3 * 60_000L
         /** A check-in fix this far from the stay means you've left. */
         private const val LEFT_M = 200f
+        /** Off for less than this is just a restart. */
+        private const val OUTAGE_MS = 20 * 60_000L
 
         /** Whether the recorder is alive in this process. */
         @Volatile var running = false

@@ -57,6 +57,7 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         vm.rollDay()
+        hidePreview()
         // If Android stopped the recorder and refused to restart it in the background, start it now.
         if (TrackingPrefs(this).enabled && !TrackingService.running) TrackingService.start(this)
         // Re-lock after 2 minutes in the background.
@@ -73,6 +74,15 @@ class MainActivity : FragmentActivity() {
     override fun onPause() {
         super.onPause()
         lastPausedMs = System.currentTimeMillis()
+    }
+
+    /** With app lock on, the picture of LifeData in the recent apps view is blank, or it would show what the lock hides. */
+    fun hidePreview() {
+        val hide = SyncPrefs(this).appLock
+        // Before Android 13 the only way to blank it also blocks screenshots.
+        if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!hide)
+        else if (hide) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     private fun askUnlock() {
@@ -139,11 +149,24 @@ class MainActivity : FragmentActivity() {
                             app.lifedata.ui.screens.TripScreen(vm, e.arguments!!.getLong("start"), e.arguments!!.getLong("end"), onBack = { nav.popBackStack() })
                         }
                         composable("trends") { TrendsScreen(vm, onDrill = { p, d, id -> nav.navigate("drill/$p/$d/$id") }, onPlaces = { nav.navigate("places") }) }
-                        composable("places") { app.lifedata.ui.screens.PlacesScreen(vm, onPlace = { nav.navigate("place/$it") }, onBack = { nav.popBackStack() }) }
+                        composable("places") { app.lifedata.ui.screens.PlacesScreen(vm, onPlace = { nav.navigate("place/$it") }, onDay = { d ->
+                            vm.day.value = d
+                            nav.navigate("timeline") { popUpTo("today"); launchSingleTop = true }
+                        }, onBack = { nav.popBackStack() }) }
                         composable("insights") { app.lifedata.ui.screens.InsightsScreen(vm, onOpenDay = { d, timeline ->
                             vm.day.value = d
                             nav.navigate(if (timeline) "timeline" else "today") { popUpTo("today"); launchSingleTop = true }
-                        }) }
+                        }, onNeedsALook = { nav.navigate("insights/look") }, onRoute = { f, t -> nav.navigate("insights/route/$f/$t") }) }
+                        composable("insights/look") {
+                            app.lifedata.ui.screens.NeedsALookScreen(vm, onPlace = { nav.navigate("place/$it") }, onTrip = { s, e -> nav.navigate("trip/$s/$e") }, onBack = { nav.popBackStack() })
+                        }
+                        composable(
+                            "insights/route/{from}/{to}",
+                            arguments = listOf(navArgument("from") { type = NavType.LongType }, navArgument("to") { type = NavType.LongType }),
+                        ) { e ->
+                            app.lifedata.ui.screens.RouteScreen(vm, e.arguments!!.getLong("from"), e.arguments!!.getLong("to"),
+                                onTrip = { s, t -> nav.navigate("trip/$s/$t") }, onBack = { nav.popBackStack() })
+                        }
                         composable("data") { DataScreen(vm, onSetup = { nav.navigate("setup") }) }
                         composable(
                             "drill/{period}/{day}/{cat}",

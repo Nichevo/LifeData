@@ -5,6 +5,7 @@ import app.lifedata.core.Area
 import app.lifedata.core.CategoryNode
 import app.lifedata.core.CategoryTree
 import app.lifedata.core.ExportRow
+import app.lifedata.core.Gaps
 import app.lifedata.core.GeoPoint
 import app.lifedata.core.TimeEntry
 import app.lifedata.core.TravelMode
@@ -18,6 +19,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.withLock
+
+/**
+ * Time with nothing recorded, and the visits either side of it that could be stretched to fill it.
+ * [removed] means you deleted what was there, so it isn't the recorder's doing.
+ */
+data class Gap(val span: Span, val before: VisitEntity?, val after: VisitEntity?, val removed: Boolean)
 
 class Repository(val db: AppDatabase) {
 
@@ -52,6 +59,41 @@ class Repository(val db: AppDatabase) {
             db.categories().insertAll(CategoryTree.DEFAULTS.map { CategoryEntity(it.id, it.name, it.parentId, it.colorArgb) })
         }
     }
+
+    // ---- Gaps ---------------------------------------------------------------------------------
+
+    /**
+     * The gaps that touch [fromMs] to [toMs], each whole even where it runs past midnight. Time
+     * since the last thing recorded only counts when [stopped] says recording isn't going on:
+     * otherwise you're simply still moving.
+     */
+    suspend fun gaps(fromMs: Long, toMs: Long, stopped: Boolean, now: Long = System.currentTimeMillis()): List<Gap> {
+        val to = minOf(toMs, now)
+        if (to <= fromMs) return emptyList()
+        val first = listOfNotNull(db.visits().nextStart(0), db.trips().nextStart(0)).minOrNull() ?: return emptyList()
+        val recorded = db.visits().betweenNow(fromMs, to).map { it.span } + db.trips().betweenNow(fromMs, to).map { Span(it.startMs, it.endMs) }
+        return Gaps.of(recorded, fromMs, to, first).mapNotNull { hole ->
+            val start = if (hole.startMs > fromMs) hole.startMs
+                else listOfNotNull(db.visits().previousEnd(fromMs), db.trips().previousEnd(fromMs)).maxOrNull() ?: hole.startMs
+            val end = if (hole.endMs < to) hole.endMs
+                else listOfNotNull(db.visits().nextStart(to), db.trips().nextStart(to)).minOrNull() ?: if (stopped) now else return@mapNotNull null
+            val span = Span(start, end)
+            val gone = db.removed().spansBetween(start, end).sumOf { minOf(it.endMs, end) - maxOf(it.startMs, start) }
+            Gap(span,
+                before = db.visits().betweenNow(start - 1, start + 1).firstOrNull { it.endMs == start },
+                after = db.visits().betweenNow(end - 1, end + 1).firstOrNull { it.startMs == end },
+                removed = gone * 2 > span.ms)
+        }
+    }
+
+    /** You were still at the place before the gap, or already at the one after it. */
+    suspend fun fillGap(gap: Gap, stretch: VisitEntity) =
+        if (stretch.id == gap.before?.id) setVisitTimes(stretch, stretch.startMs, gap.span.endMs) else setVisitTimes(stretch, gap.span.startMs, stretch.endMs)
+
+    // ---- Needs a look ---------------------------------------------------------------------------
+
+    /** A trip's type is right as it is, so it's kept and not asked about again. */
+    suspend fun confirmTrip(trip: TripEntity) = setTripMode(trip, runCatching { TravelMode.valueOf(trip.mode) }.getOrDefault(TravelMode.UNKNOWN))
 
     // ---- Corrections ------------------------------------------------------------------------
     //
@@ -351,7 +393,7 @@ class Repository(val db: AppDatabase) {
             val hide = p?.isPrivate == true
             ExportRow("visit", v.startMs, v.endMs, if (hide) "Private place" else p?.name,
                 pathName(v.categoryOverrideId ?: p?.categoryId), null, null,
-                if (hide) null else p?.lat, if (hide) null else p?.lon)
+                if (hide) null else p?.lat, if (hide) null else p?.lon, note = v.note.takeUnless { hide })
         }
         val trips = db.trips().allNow().map { t ->
             ExportRow("trip", t.startMs, t.endMs, null, "Travel", runCatching { TravelMode.valueOf(t.mode) }.getOrNull(), t.distanceM, null, null)

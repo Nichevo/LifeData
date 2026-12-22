@@ -27,7 +27,11 @@ class LifeDataApp : Application() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_SUMMARY, "Weekly summary", NotificationManager.IMPORTANCE_DEFAULT)
         )
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL_ALERTS, "Recording has stopped", NotificationManager.IMPORTANCE_DEFAULT)
+        )
         app.lifedata.summary.SummaryWorker.schedule(this)
+        app.lifedata.tracking.RecorderCheck.schedule(this)
         if (app.lifedata.sync.DropboxSync(this).isConnected) app.lifedata.sync.MileageLogWorker.schedule(this)
         appScope.launch {
             repo.seedIfEmpty()
@@ -46,5 +50,6 @@ class LifeDataApp : Application() {
     companion object {
         const val CHANNEL_TRACKING = "tracking"
         const val CHANNEL_SUMMARY = "summary"
+        const val CHANNEL_ALERTS = "alerts"
     }
 }

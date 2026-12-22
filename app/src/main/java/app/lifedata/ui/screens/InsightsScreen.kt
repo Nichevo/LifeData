@@ -77,7 +77,9 @@ private val timeFmt = DateTimeFormatter.ofPattern("h:mm a")
 private fun t(lt: LocalTime?) = lt?.format(timeFmt)?.lowercase() ?: "–"
 
 @Composable
-fun InsightsScreen(vm: MainViewModel, onOpenDay: (day: LocalDate, timeline: Boolean) -> Unit) {
+fun InsightsScreen(
+    vm: MainViewModel, onOpenDay: (day: LocalDate, timeline: Boolean) -> Unit, onNeedsALook: () -> Unit, onRoute: (from: Long, to: Long) -> Unit,
+) {
     val entries by vm.entries.collectAsState()
     val places by vm.places.collectAsState()
     val tree by vm.tree.collectAsState()
@@ -90,6 +92,13 @@ fun InsightsScreen(vm: MainViewModel, onOpenDay: (day: LocalDate, timeline: Bool
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         ScreenTitle("Insights", "From your own places and time, worked out on this phone")
+        val look by vm.needsALook.collectAsState()
+        if (look.size > 0) Card(Modifier.padding(bottom = 10.dp).clickable(onClick = onNeedsALook)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Needs a look: ${look.size} ${if (look.size == 1) "thing" else "things"} to tidy", Modifier.weight(1f), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("›", color = Quiet, fontSize = 18.sp)
+            }
+        }
         val tabs = listOf("Feed", "Routine", "Map", "Year", "Ask")
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             tabs.forEachIndexed { i, l -> SegmentedButton(selected = tab == i, onClick = { tab = i }, shape = SegmentedButtonDefaults.itemShape(i, tabs.size)) { Text(l) } }
@@ -98,7 +107,7 @@ fun InsightsScreen(vm: MainViewModel, onOpenDay: (day: LocalDate, timeline: Bool
         if (e == null) Text("Working it out…", Modifier.padding(vertical = 20.dp), color = Quiet)
         else when (tab) {
             0 -> Feed(vm, e)
-            1 -> RoutineView(vm, e)
+            1 -> RoutineView(vm, e, entries, onRoute)
             2 -> HeatView(vm, entries, places)
             3 -> YearView(vm, e, onOpenDay)
             else -> AskView(e)
@@ -213,7 +222,7 @@ private fun RecordLines(r: Records) {
 // ---- Routine -------------------------------------------------------------------------------
 
 @Composable
-private fun RoutineView(vm: MainViewModel, e: InsightEngine) {
+private fun RoutineView(vm: MainViewModel, e: InsightEngine, entries: List<app.lifedata.core.TimeEntry>, onRoute: (Long, Long) -> Unit) {
     val tree by vm.tree.collectAsState()
     val r by produceState<Routine?>(null, e) { value = withContext(Dispatchers.Default) { e.routine() } }
     val routine = r ?: return Text("Working it out…", Modifier.padding(vertical = 20.dp), color = Quiet)
@@ -258,6 +267,7 @@ private fun RoutineView(vm: MainViewModel, e: InsightEngine) {
             c.earlySavesMs?.let { Line("Leaving 10+ min earlier saves", "about ${Fmt.duration(it)}", Up) }
         }
     }
+    RegularRoutes(vm, entries, onRoute)
     SectionLabel("Weekdays vs weekends")
     Card {
         Line("Time out of home, weekday", Fmt.duration(routine.split.weekdayAwayMs))

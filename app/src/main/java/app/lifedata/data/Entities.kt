@@ -51,6 +51,8 @@ data class PlaceEntity(
     val area: String? = null,
     /** Named zones inside the border, e.g. a desk ("Desk=lat,lon;…|…"). */
     val zones: String? = null,
+    /** Its time zone, e.g. "Asia/Tokyo", so times there can be shown as the clocks there had them. */
+    val zone: String? = null,
 )
 
 @Entity(tableName = "visits", indices = [Index("startMs"), Index("placeId")])
@@ -99,6 +101,10 @@ data class RemovedEntity(
     val fixed: Int = VisitEntity.FIXED_BOTH,
     val externalId: String? = null,
 )
+
+/** Time the recorder wasn't running, so what happened then isn't guessed at. */
+@Entity(tableName = "outages", indices = [Index("startMs")])
+data class OutageEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val startMs: Long, val endMs: Long)
 
 @Entity(tableName = "trips", indices = [Index("startMs")])
 data class TripEntity(

@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lifedata.core.VisitTimes
+import app.lifedata.data.Gap
 import app.lifedata.data.TripEntity
 import app.lifedata.data.VisitEntity
 import app.lifedata.processing.DayProcessor
@@ -76,7 +77,10 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
         vm.visitAction.value = null
     }
 
-    val items: List<Any> = (visits + trips).sortedBy { if (it is VisitEntity) it.startMs else (it as TripEntity).startMs }
+    val gaps by vm.dayGaps.collectAsState()
+    var filling by remember { mutableStateOf<Gap?>(null) }
+
+    val items: List<Any> = (visits + trips + gaps).sortedBy { when (it) { is VisitEntity -> it.startMs; is TripEntity -> it.startMs; else -> (it as Gap).span.startMs } }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         app.lifedata.ui.DayHeader("Timeline", day, java.time.LocalDate.now(vm.zone)) { vm.day.value = it }
@@ -114,9 +118,11 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                             Column(Modifier.weight(1f)) {
                                 Text(if (place?.isPrivate == true) "${place.name} (private)" else place?.name ?: "Unknown place", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                                 val dayStart = vm.startOf(day); val dayEnd = vm.startOf(day.plusDays(1))
+                                val away = Fmt.placeZone(place?.zone, item.startMs, vm.zone) != null || Fmt.placeZone(place?.zone, item.endMs, vm.zone) != null
                                 val from = if (item.startMs < dayStart) "${Fmt.clock(item.startMs, vm.zone)} yesterday" else Fmt.clock(item.startMs, vm.zone)
                                 val to = if (item.endMs > dayEnd) "${Fmt.clock(item.endMs, vm.zone)} next day" else Fmt.clock(item.endMs, vm.zone)
-                                Text("$from to $to", color = Quiet, fontSize = 12.5.sp)
+                                // Overseas, the clocks there are what you'll remember.
+                                Text(if (away) Fmt.clocks(item.startMs, item.endMs, place?.zone, vm.zone) else "$from to $to", color = Quiet, fontSize = 12.5.sp)
                                 item.note?.let { Text(it, color = Ink, fontSize = 12.5.sp, maxLines = 1) }
                                 if (place?.area != null) siteOf(item, place, points)?.let { r ->
                                     val zones = app.lifedata.core.SiteBreakdown.decode(place.zones)
@@ -132,6 +138,12 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                             Text(Fmt.duration(minOf(item.endMs, vm.startOf(day.plusDays(1))) - maxOf(item.startMs, vm.startOf(day))), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
+                    is Gap -> GapRow(
+                        item, places, vm.startOf(day), vm.startOf(day.plusDays(1)), vm.zone,
+                        onStretch = { v -> vm.io { vm.repo.fillGap(item, v) } },
+                        // Too long to have been one visit: add what you remember, a piece at a time.
+                        onElsewhere = { if (item.isShort) filling = item else addPlace = true },
+                    )
                     is TripEntity -> Row(
                         Modifier.fillMaxWidth().background(Color(0xFFFAFAF8)).clickable { onTrip(item.startMs, item.endMs) }.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -164,7 +176,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                         )
                         Spacer(Modifier.height(10.dp))
                     }
-                    Text("${Fmt.clock(v.startMs, vm.zone)} to ${Fmt.clock(v.endMs, vm.zone)}, ${Fmt.duration(v.endMs - v.startMs)}")
+                    Text("${Fmt.clocks(v.startMs, v.endMs, place?.zone, vm.zone)}, ${Fmt.duration(v.endMs - v.startMs)}")
                     Text("Category: ${tree.path(vm.categoryOf(v)).joinToString(" › ") { it.name }}")
                     val before = trips.lastOrNull { it.endMs in (v.startMs - 5 * 60_000)..(v.startMs + 5 * 60_000) }
                     val after = trips.firstOrNull { it.startMs in (v.endMs - 5 * 60_000)..(v.endMs + 5 * 60_000) }
@@ -205,13 +217,15 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
     picking?.let { v ->
         CategoryPickerDialog(tree, "Reclassify this visit", onPick = { vm.io { vm.repo.reclassifyVisit(v, it.id) }; picking = null }, onDismiss = { picking = null })
     }
+    fun zoneAt(v: VisitEntity) = Fmt.placeZone(places.firstOrNull { it.id == v.placeId }?.zone, v.startMs, vm.zone) ?: vm.zone
     editingTimes?.let { v ->
-        TimeRangeDialog("Edit times", v.startMs, v.endMs, vm.zone, { s, e -> VisitTimes.edited(v.startMs, v.endMs, s, e, vm.zone) },
+        val zone = zoneAt(v)
+        TimeRangeDialog(if (zone == vm.zone) "Edit times" else "Edit times (${Fmt.zoneName(zone)})", v.startMs, v.endMs, zone, { s, e -> VisitTimes.edited(v.startMs, v.endMs, s, e, zone) },
             onSave = { s, e -> vm.io { vm.repo.setVisitTimes(v, s, e) }; editingTimes = null },
             onDismiss = { editingTimes = null })
     }
     splitting?.let { v ->
-        SplitDialog(v.startMs, v.endMs, vm.zone,
+        SplitDialog(v.startMs, v.endMs, zoneAt(v),
             onSplit = { at -> vm.io { vm.repo.splitVisit(v, at) }; splitting = null },
             onDismiss = { splitting = null })
     }
@@ -226,6 +240,12 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
         PlacePickerDialog("This spot is really… (all its visits move there, and it'll match from now on)", places.filter { it.id != v.placeId }, here?.lat, here?.lon,
             onPick = { p -> if (here != null) vm.io { vm.repo.mergePlaces(here, p) }; mergingSpot = null },
             onDismiss = { mergingSpot = null })
+    }
+    filling?.let { g ->
+        val near = places.firstOrNull { it.id == (g.before ?: g.after)?.placeId }
+        PlacePickerDialog("Where were you, ${Fmt.clock(g.span.startMs, vm.zone)} to ${Fmt.clock(g.span.endMs, vm.zone)}?", places, near?.lat, near?.lon,
+            onPick = { p -> vm.io { vm.repo.addManualVisit(p.id, g.span.startMs, g.span.endMs) }; filling = null },
+            onDismiss = { filling = null })
     }
     if (addPlace) {
         val last = points.lastOrNull()

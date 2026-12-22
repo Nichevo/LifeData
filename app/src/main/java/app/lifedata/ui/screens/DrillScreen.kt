@@ -1,6 +1,7 @@
 package app.lifedata.ui.screens
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,21 +18,31 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lifedata.core.Period
 import app.lifedata.ui.Accent
 import app.lifedata.ui.Card
 import app.lifedata.ui.Fmt
+import app.lifedata.ui.HistoryChart
+import app.lifedata.ui.Ink
 import app.lifedata.ui.MainViewModel
+import app.lifedata.ui.PeriodPicker
 import app.lifedata.ui.Quiet
 import app.lifedata.ui.ScreenTitle
 import app.lifedata.ui.SectionLabel
 import app.lifedata.ui.TotalRow
+import app.lifedata.ui.barsAround
+import app.lifedata.ui.historyCount
+import app.lifedata.ui.names
 import java.time.LocalDate
 
 /** Category > group > group... > place, with time at each level for the chosen period. */
@@ -44,8 +55,12 @@ fun DrillScreen(
     val rollups by vm.rollups.collectAsState()
     val tree by vm.tree.collectAsState()
     val places by vm.places.collectAsState()
-    val period = Period.valueOf(periodName)
-    val date = LocalDate.ofEpochDay(epochDay)
+    val opened = Period.valueOf(periodName)
+    var period by rememberSaveable { mutableStateOf(opened) }
+    var day by rememberSaveable { mutableLongStateOf(epochDay) }
+    val date = LocalDate.ofEpochDay(day)
+    val today = LocalDate.now(vm.zone)
+    val names = rollups.names(period, date, today)
     val node = tree.byId[categoryId] ?: return
     val path = tree.path(categoryId)
     var adding by remember { mutableStateOf(false) }
@@ -65,14 +80,28 @@ fun DrillScreen(
             Text(" Back")
         }
         Text(path.joinToString(" › ") { it.name }, color = Quiet, fontSize = 13.sp)
-        ScreenTitle(node.name, "This ${period.name.lowercase()}: ${Fmt.duration(drill.totalMs)}")
+        ScreenTitle(node.name)
+        PeriodPicker(period, (if (opened == Period.DAY) listOf(Period.DAY) else emptyList()) + listOf(Period.WEEK, Period.MONTH, Period.YEAR)) { period = it }
+        Card(Modifier.padding(top = 10.dp)) {
+            Column(Modifier.padding(14.dp)) {
+                val mine = entries.filter { tree.isWithin(it.categoryId, categoryId) }
+                HistoryChart("Per ${period.name.lowercase()}, last ${historyCount(period)}", rollups.barsAround(mine, date, today, period), date, today, period, rollups,
+                    Fmt.color(node.colorArgb)) { day = it.toEpochDay() }
+                val was = rollups.totals(entries, date, period, parentId = node.parentId, upToMs = now).firstOrNull { it.category.id == categoryId }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Text("${if (names.isCurrent) names.ago else names.title}: ${Fmt.duration(drill.totalMs)}", Modifier.weight(1f), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    was?.let { Text(Fmt.delta(it.deltaMs), color = if (it.deltaMs >= 0) Color(0xFF1D6FB8) else Color(0xFFB5531A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                }
+                Text("Compared with ${names.comparedWith}", color = Quiet, fontSize = 12.sp)
+            }
+        }
 
         if (groups.isNotEmpty()) {
             SectionLabel("Groups")
             Card {
                 groups.forEach { g ->
                     TotalRow(Fmt.color(g.category.colorArgb), g.category.name, Fmt.duration(g.ms), Fmt.delta(g.deltaMs),
-                        onClick = { onGroup(periodName, epochDay, g.category.id) })
+                        onClick = { onGroup(period.name, day, g.category.id) })
                 }
             }
         }
@@ -85,7 +114,7 @@ fun DrillScreen(
         if (drill.places.isNotEmpty() || byMode.isEmpty()) {
             SectionLabel("Places")
             Card {
-                if (drill.places.isEmpty()) Text("No places here this ${period.name.lowercase()}.", Modifier.padding(14.dp), color = Quiet)
+                if (drill.places.isEmpty()) Text("No places here ${names.during}.", Modifier.padding(14.dp), color = Quiet)
                 drill.places.forEach { d ->
                     val name = places.firstOrNull { it.id == d.placeId }?.name ?: "Unknown place"
                     TotalRow(Fmt.color(node.colorArgb), "$name (${d.visits})", Fmt.duration(d.ms), onClick = { onPlace(d.placeId) })
