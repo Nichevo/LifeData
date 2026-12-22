@@ -24,6 +24,9 @@ data class CategoryTotal(
     val deltaMs: Long get() = ms - previousMs
 }
 
+/** One bar of a history chart: time spent, and visits that began, in one period. */
+data class HistoryBar(val range: PeriodRange, val ms: Long, val visits: Int)
+
 data class DrillPlace(val placeId: Long, val ms: Long, val visits: Int)
 
 data class Drill(val groups: List<CategoryTotal>, val places: List<DrillPlace>, val travelMs: Long) {
@@ -58,6 +61,12 @@ class Rollups(
 
     fun previous(range: PeriodRange, period: Period): PeriodRange =
         rangeContaining(range.start.minusDays(1), period)
+
+    /** The day to look at to be [steps] periods after (or, below zero, before) the one [date] is in. */
+    fun step(date: LocalDate, period: Period, steps: Long): LocalDate {
+        val s = rangeContaining(date, period).start
+        return when (period) { Period.DAY -> s.plusDays(steps); Period.WEEK -> s.plusWeeks(steps); Period.MONTH -> s.plusMonths(steps); Period.YEAR -> s.plusYears(steps) }
+    }
 
     /** Milliseconds of [entry] that fall inside [range]. Entries crossing a boundary are split. */
     fun overlapMs(entry: TimeEntry, range: PeriodRange): Long {
@@ -108,6 +117,14 @@ class Rollups(
             .map { (id, v) -> DrillPlace(id, v.sumOf { clipMs(it, s, e) }, v.size) }.sortedByDescending { it.ms }
         return Drill(totals(entries, date, period, parentId = categoryId, upToMs = upToMs), places, here.filter { it.placeId == null }.sumOf { clipMs(it, s, e) })
     }
+
+    /** The [count] periods up to and including the one [date] is in, oldest first, for any entries: a category's, a group's or a place's. */
+    fun bars(mine: List<TimeEntry>, date: LocalDate, period: Period, count: Int): List<HistoryBar> =
+        (count - 1 downTo 0).map { back ->
+            val r = rangeContaining(step(date, period, -back.toLong()), period)
+            val s = r.startMs(zone); val e = r.endMs(zone)
+            HistoryBar(r, mine.sumOf { clipMs(it, s, e) }, mine.count { it.startMs in s until e })
+        }
 
     /** The last [count] periods' totals for one category, oldest first. */
     fun history(entries: List<TimeEntry>, date: LocalDate, period: Period, categoryId: Long, count: Int): List<Pair<PeriodRange, Long>> {
