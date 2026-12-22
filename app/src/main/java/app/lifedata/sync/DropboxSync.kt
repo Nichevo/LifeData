@@ -116,8 +116,8 @@ class DropboxSync(private val context: Context) {
         if (e.errorValue.isPath && e.errorValue.pathValue.isNotFound) null else throw e
     }
 
-    /** A backup in Dropbox. [current] is the one each sync updates; the rest were set aside. */
-    data class Backup(val path: String, val savedMs: Long, val sizeBytes: Long, val current: Boolean)
+    /** A backup in Dropbox, by its Dropbox file [id]. [current] is the one each sync updates; the rest were set aside. */
+    data class Backup(val id: String, val savedMs: Long, val sizeBytes: Long, val current: Boolean)
 
     /** Every backup there is to restore, the current one first, then newest to oldest. */
     fun backups(): List<Backup> {
@@ -130,7 +130,7 @@ class DropboxSync(private val context: Context) {
         } catch (e: ListFolderErrorException) {
             if (e.errorValue.isPath && e.errorValue.pathValue.isNotFound) emptyList() else throw e
         }
-        fun FileMetadata.toBackup(current: Boolean) = Backup(pathLower ?: pathDisplay, serverModified.time, size, current)
+        fun FileMetadata.toBackup(current: Boolean) = Backup(id, serverModified.time, size, current)
         return listOfNotNull(backupIn(c)?.toBackup(true)) + older.map { it.toBackup(false) }.sortedByDescending { it.savedMs }
     }
 
@@ -140,7 +140,7 @@ class DropboxSync(private val context: Context) {
      */
     fun restore(backup: Backup, passphrase: String): String {
         val out = ByteArrayOutputStream()
-        client().files().download(backup.path).download(out)
+        client().files().download(backup.id).download(out)
         val plain = try {
             BackupCrypto.decrypt(out.toByteArray(), passphrase.toCharArray())
         } catch (e: GeneralSecurityException) {

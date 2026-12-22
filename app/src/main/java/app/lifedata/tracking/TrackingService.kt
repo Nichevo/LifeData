@@ -94,16 +94,18 @@ class TrackingService : LifecycleService() {
      * While moving, fixes only arrive every 15 m, so once you've parked or sat down nothing more
      * comes and nothing would notice. This looks in now and then, and settles if it's gone quiet.
      */
-    private val quietCheck = AlarmManager.OnAlarmListener {
+    private val quietCheck: AlarmManager.OnAlarmListener = AlarmManager.OnAlarmListener {
         if (prefs.mode == MODE_MOVING) {
             if (SystemClock.elapsedRealtime() - lastHeardMs >= QUIET_MS) settle()
             scheduleQuietCheck()
         }
     }
 
-    private fun scheduleQuietCheck() = getSystemService(AlarmManager::class.java).setWindow(
-        AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 5 * 60_000L, 5 * 60_000L, "lifedata-quiet", quietCheck, Handler(Looper.getMainLooper()),
-    )
+    private fun scheduleQuietCheck() {
+        getSystemService(AlarmManager::class.java).setWindow(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 5 * 60_000L, 5 * 60_000L, "lifedata-quiet", quietCheck, Handler(Looper.getMainLooper()),
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
