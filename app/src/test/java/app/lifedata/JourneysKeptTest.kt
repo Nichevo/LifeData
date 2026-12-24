@@ -50,7 +50,7 @@ class JourneysKeptTest {
     private var homeId = 0L
     private var workId = 0L
     private val midnight = 1_765_152_000_000L
-    private fun t(h: Int, m: Int = 0) = midnight + h * 3_600_000L + m * 60_000L
+    private fun t(h: Int, m: Int = 0, s: Int = 0) = midnight + h * 3_600_000L + m * 60_000L + s * 1_000L
 
     @Before fun open() = runBlocking {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()

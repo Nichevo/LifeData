@@ -7,6 +7,9 @@ An Android app that records where you go and how you spend your time, automatica
 - **Drill down and fix things:** Shopping › Supermarkets › each supermarket › each visit. Reclassify a visit or a whole place, rename, merge places, or mark a private zone.
 - **Battery-friendly:** GPS runs only while you're moving. When you're still, a geofence and the phone's low-power motion sensor do the watching.
 - **Honest about gaps:** time when recording was off shows as "Not recorded", with the likely answers a tap away. If recording stops, you get an alert.
+- **Journeys, door to door:** walk, train, walk is one line with its legs inside, and the trips you repeat are compared the same way.
+- **Trips away:** nights slept far from home are found by themselves, each with where you stayed, how you got around, photos and notes.
+- **Recording health:** one page says what was recorded and what was missed, what Android allows, and whether your backup really opens.
 - **Your data, open formats:** everything lives on the phone. Export CSV, GeoJSON or GPX. Import your old Google Timeline. Optional Dropbox sync copies the exports there, plus encrypted backups for each of the last 7 days and 6 months.
 
 ## Install a test build
