@@ -42,7 +42,6 @@ import app.lifedata.ui.Ink
 import app.lifedata.ui.Line
 import app.lifedata.ui.MainViewModel
 import app.lifedata.ui.Quiet
-import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -103,7 +102,7 @@ fun PlacesScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onDay: (LocalDate) 
         Card {
             LazyColumn {
                 items(foundNotes, key = { "note-${it.id}" }) { v ->
-                    val at = Instant.ofEpochMilli(v.startMs).atZone(vm.zone)
+                    val at = vm.days.value.at(v.startMs)
                     Column(Modifier.fillMaxWidth().clickable { onDay(at.toLocalDate()) }.padding(horizontal = 14.dp, vertical = 8.dp)) {
                         Text("“${v.note}”", color = Ink, fontSize = 14.sp, maxLines = 3)
                         Text("Note · ${names[v.placeId] ?: "Unknown place"} · ${dayFmt.format(at)}", color = Quiet, fontSize = 12.sp)
@@ -119,7 +118,7 @@ fun PlacesScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onDay: (LocalDate) 
                         Column(Modifier.weight(1f)) {
                             Text(r.name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text(listOf(r.path, r.where).filter { it.isNotBlank() }.joinToString(" · "), color = Quiet, fontSize = 12.sp)
-                            Text("${r.visits} visits · last ${dayFmt.format(Instant.ofEpochMilli(r.lastMs).atZone(vm.zone))}", color = Quiet, fontSize = 12.sp)
+                            Text("${r.visits} visits · last ${dayFmt.format(vm.days.value.at(r.lastMs))}", color = Quiet, fontSize = 12.sp)
                         }
                         Text(Fmt.duration(r.totalMs), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }

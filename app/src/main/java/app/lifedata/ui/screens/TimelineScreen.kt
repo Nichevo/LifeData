@@ -65,6 +65,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
     var splitting by remember { mutableStateOf<VisitEntity?>(null) }
     var moving by remember { mutableStateOf<VisitEntity?>(null) }
     var mergingSpot by remember { mutableStateOf<VisitEntity?>(null) }
+    var mergeInto by remember { mutableStateOf<Pair<app.lifedata.data.PlaceEntity, app.lifedata.data.PlaceEntity>?>(null) }
     var addPlace by remember { mutableStateOf(false) }
     var noting by remember { mutableStateOf<VisitEntity?>(null) }
     var addAt by remember { mutableStateOf<app.lifedata.data.PlaceEntity?>(null) }
@@ -73,6 +74,8 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
     androidx.compose.runtime.LaunchedEffect(visitAction, visits) {
         val a = visitAction ?: return@LaunchedEffect
         val current = visits.maxByOrNull { it.endMs } ?: return@LaunchedEffect
+        // Still showing another day while today's visits load.
+        if (current.endMs < vm.startOf(java.time.LocalDate.now(vm.zone))) return@LaunchedEffect
         if (a == "note") noting = current else moving = current
         vm.visitAction.value = null
     }
@@ -139,7 +142,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                         }
                     }
                     is Gap -> GapRow(
-                        item, places, vm.startOf(day), vm.startOf(day.plusDays(1)), vm.zone,
+                        item, places, vm.startOf(day), vm.startOf(day.plusDays(1)), vm.zoneAt(item.span.startMs),
                         onStretch = { v -> vm.io { vm.repo.fillGap(item, v) } },
                         // Too long to have been one visit: add what you remember, a piece at a time.
                         onElsewhere = { if (item.isShort) filling = item else addPlace = true },
@@ -150,7 +153,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                     ) {
                         Box(Modifier.width(6.dp).height(20.dp).background(Fmt.color(modeColor(modeOf(item.mode))), RoundedCornerShape(3.dp)))
                         Text("${modeName(modeOf(item.mode))}, ${Fmt.distance(item.distanceM)}${item.title?.let { " · $it" } ?: ""}${if (item.source == "manual") " ✓" else ""}", Modifier.weight(1f), color = Color(0xFF4A4F55), fontSize = 13.sp)
-                        Text(Fmt.duration(item.endMs - item.startMs) + "  ›", color = Color(0xFF4A4F55), fontSize = 13.sp)
+                        Text(Fmt.duration(minOf(item.endMs, vm.startOf(day.plusDays(1))) - maxOf(item.startMs, vm.startOf(day))) + "  ›", color = Color(0xFF4A4F55), fontSize = 13.sp)
                     }
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
@@ -232,24 +235,28 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
     moving?.let { v ->
         val here = places.firstOrNull { it.id == v.placeId }
         PlacePickerDialog("Where were you really?", places.filter { it.id != v.placeId }, here?.lat, here?.lon,
+            onNew = { name, lat, lon -> vm.io { vm.repo.changeVisitPlace(v, vm.repo.addPlace(name, lat, lon, null)) }; moving = null },
             onPick = { p -> vm.io { vm.repo.changeVisitPlace(v, p.id) }; moving = null },
             onDismiss = { moving = null })
     }
     mergingSpot?.let { v ->
         val here = places.firstOrNull { it.id == v.placeId }
-        PlacePickerDialog("This spot is really… (all its visits move there, and it'll match from now on)", places.filter { it.id != v.placeId }, here?.lat, here?.lon,
-            onPick = { p -> if (here != null) vm.io { vm.repo.mergePlaces(here, p) }; mergingSpot = null },
+        PlacePickerDialog("This spot is really…", places.filter { it.id != v.placeId }, here?.lat, here?.lon,
+            onPick = { p -> if (here != null) mergeInto = here to p; mergingSpot = null },
             onDismiss = { mergingSpot = null })
     }
+    mergeInto?.let { (from, into) -> MergeDialog(vm, from, into) { mergeInto = null } }
     filling?.let { g ->
         val near = places.firstOrNull { it.id == (g.before ?: g.after)?.placeId }
-        PlacePickerDialog("Where were you, ${Fmt.clock(g.span.startMs, vm.zone)} to ${Fmt.clock(g.span.endMs, vm.zone)}?", places, near?.lat, near?.lon,
+        PlacePickerDialog("Where were you, ${Fmt.clock(g.span.startMs, vm.zoneAt(g.span.startMs))} to ${Fmt.clock(g.span.endMs, vm.zoneAt(g.span.startMs))}?", places, near?.lat, near?.lon,
+            onNew = { name, lat, lon -> vm.io { vm.repo.addManualVisit(vm.repo.addPlace(name, lat, lon, null), g.span.startMs, g.span.endMs) }; filling = null },
             onPick = { p -> vm.io { vm.repo.addManualVisit(p.id, g.span.startMs, g.span.endMs) }; filling = null },
             onDismiss = { filling = null })
     }
     if (addPlace) {
-        val last = points.lastOrNull()
-        PlacePickerDialog("Add a visit: where?", places, last?.lat, last?.lon,
+        val last = points.lastOrNull()?.let { it.lat to it.lon } ?: places.maxByOrNull { it.id }?.let { it.lat to it.lon }
+        PlacePickerDialog("Add a visit: where?", places, last?.first, last?.second,
+            onNew = { name, lat, lon -> vm.io { addAt = vm.repo.db.places().byIdNow(vm.repo.addPlace(name, lat, lon, null)) }; addPlace = false },
             onPick = { p -> addAt = p; addPlace = false },
             onDismiss = { addPlace = false })
     }
@@ -266,8 +273,11 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
     addAt?.let { p ->
         // Midday, or the last hour when it isn't that late yet today.
         val now = System.currentTimeMillis()
-        val from = remember(p.id, day) { minOf(day.atTime(12, 0).atZone(vm.zone).toInstant().toEpochMilli(), maxOf(now - 3_600_000L, vm.startOf(day))) }
-        TimeRangeDialog("Add a visit to ${p.name}", from, from + 3_600_000L, vm.zone, { s, e -> VisitTimes.added(day, s, e, vm.zone) },
+        val from = remember(p.id, day) { minOf(vm.days.value.at(day, java.time.LocalTime.NOON), maxOf(now - 3_600_000L, vm.startOf(day))) }
+        // By the clocks where you were that day.
+        val zone = vm.zoneAt(from)
+        TimeRangeDialog("Add a visit to ${p.name}" + if (Fmt.placeZone(zone.id, from, vm.zone) != null) " (${Fmt.zoneName(zone)})" else "",
+            from, from + 3_600_000L, zone, { s, e -> VisitTimes.added(day, s, e, zone) },
             onSave = { s, e -> vm.io { vm.repo.addManualVisit(p.id, s, e) }; addAt = null },
             onDismiss = { addAt = null })
     }

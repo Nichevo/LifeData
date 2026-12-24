@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lifedata.LifeDataApp
+import app.lifedata.core.LocalDays
 import app.lifedata.core.Route
 import app.lifedata.core.Routes
 import app.lifedata.core.TimeEntry
@@ -49,9 +50,7 @@ import app.lifedata.ui.Quiet
 import app.lifedata.ui.SectionLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.time.Instant
 import java.time.LocalTime
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
@@ -60,8 +59,8 @@ private const val DAYS = 180
 private val clock = DateTimeFormatter.ofPattern("h:mm a")
 private fun minuteOfDay(m: Int) = clock.format(LocalTime.of(m / 60, m % 60)).lowercase()
 
-private fun routes(entries: List<TimeEntry>, trips: List<TripInfo>, zone: ZoneId) =
-    Routes.of(entries, trips, System.currentTimeMillis() - DAYS * 86_400_000L, zone)
+private fun routes(entries: List<TimeEntry>, trips: List<TripInfo>, days: LocalDays) =
+    Routes.of(entries, trips, System.currentTimeMillis() - DAYS * 86_400_000L, days)
 
 /** Trips you repeat, under the commute card. */
 @Composable
@@ -69,7 +68,7 @@ fun RegularRoutes(vm: MainViewModel, entries: List<TimeEntry>, onRoute: (Long, L
     val trips by vm.trips.collectAsState()
     val places by vm.places.collectAsState()
     // The visit you're in grows every minute, which changes no route.
-    val found by produceState<List<Route>?>(null, entries.size, trips) { value = withContext(Dispatchers.Default) { routes(entries, trips, vm.zone) } }
+    val found by produceState<List<Route>?>(null, entries.size, trips) { value = withContext(Dispatchers.Default) { routes(entries, trips, vm.days.value) } }
     val list = found ?: return
     fun name(id: Long) = places.firstOrNull { it.id == id }?.name ?: "a place"
     SectionLabel("Regular routes (last 6 months)")
@@ -97,7 +96,7 @@ fun RouteScreen(vm: MainViewModel, fromId: Long, toId: Long, onTrip: (Long, Long
     val places by vm.places.collectAsState()
     val db = (LocalContext.current.applicationContext as LifeDataApp).db
     val route by produceState<Route?>(null, entries.size, trips) {
-        value = withContext(Dispatchers.Default) { routes(entries, trips, vm.zone).firstOrNull { it.fromId == fromId && it.toId == toId } }
+        value = withContext(Dispatchers.Default) { routes(entries, trips, vm.days.value).firstOrNull { it.fromId == fromId && it.toId == toId } }
     }
     // Of the recent runs, which still have their points, the one closest to the usual time shows the way you go.
     val track by produceState(emptyList<Pair<Double, Double>>(), route) {
@@ -158,10 +157,10 @@ fun RouteScreen(vm: MainViewModel, fromId: Long, toId: Long, onTrip: (Long, Long
             SectionLabel("Every time")
         }
         items(r.runs.reversed().take(100)) { run ->
-            val at = Instant.ofEpochMilli(run.startMs).atZone(vm.zone)
+            val at = vm.days.value.at(run.startMs)
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { onTrip(run.startMs, run.endMs) }, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(DateTimeFormatter.ofPattern("EEE d MMM").format(at) + ", left " + Fmt.clock(run.startMs, vm.zone), color = Ink, fontSize = 14.sp)
+                    Text(DateTimeFormatter.ofPattern("EEE d MMM").format(at) + ", left " + Fmt.clock(run.startMs, at.zone), color = Ink, fontSize = 14.sp)
                     if (run.mode != r.mode) Text(modeName(run.mode), color = Quiet, fontSize = 12.sp)
                 }
                 Text(Fmt.duration(run.ms) + "  ›", color = if (run.ms == r.bestMs) Fmt.color(0xFF1E7B44) else Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)

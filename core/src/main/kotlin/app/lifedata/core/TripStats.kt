@@ -41,6 +41,9 @@ object TripStats {
     private const val MAX_ACCURACY_M = 50f
     private const val MOVING_KMH = 1.0
     private const val CLIMB_THRESHOLD_M = 3.0
+    private const val GAP_MS = 10 * 60_000L
+    private const val GAP_M = 500.0
+    private const val WALKING_MPS = 1.2
 
     fun of(raw: List<TrackPoint>, startMs: Long, endMs: Long): TripStatsResult {
         val pts = raw.filter { it.timeMs in startMs..endMs && it.accuracyM <= MAX_ACCURACY_M }.sortedBy { it.timeMs }
@@ -62,12 +65,20 @@ object TripStats {
         }
         val speed = DoubleArray(pts.size) { i -> (max(0, i - 1)..minOf(pts.size - 1, i + 1)).map { rawSpeed[it] }.average() }
 
-        var moving = 0L
-        for (i in 1 until pts.size) {
+        // Time spent moving between each fix and the one before. A long silence might have been a stop,
+        // but if you covered real ground during it (a tunnel, or GPS lost for a while) it counts too,
+        // up to the time it would take on foot. Otherwise the distance has no time to go with it.
+        val movingMs = LongArray(pts.size) { i ->
+            if (i == 0) return@LongArray 0L
             val dt = pts[i].timeMs - pts[i - 1].timeMs
-            val segKmh = if (dt > 0) (along[i] - along[i - 1]) / 1000 / (dt / 3_600_000.0) else 0.0
-            if (segKmh >= MOVING_KMH && dt < 10 * 60_000L) moving += dt
+            val m = along[i] - along[i - 1]
+            when {
+                dt <= 0 -> 0L
+                dt >= GAP_MS -> if (m >= GAP_M) minOf(dt, (m / WALKING_MPS * 1000).toLong()) else 0L
+                else -> if (m / 1000 / (dt / 3_600_000.0) >= MOVING_KMH) dt else 0L
+            }
         }
+        val moving = movingMs.sum()
         val hours = duration / 3_600_000.0
         val movingHours = moving / 3_600_000.0
         val movingKmh = if (movingHours > 0) dist / 1000 / movingHours else 0.0
@@ -98,19 +109,17 @@ object TripStats {
         var nextKm = 1000.0
         var acc = 0L
         for (i in 1 until pts.size) {
-            val dt = pts[i].timeMs - pts[i - 1].timeMs
             val seg = along[i] - along[i - 1]
-            val pairMoving = dt in 1 until 10 * 60_000L && seg / 1000 / (dt / 3_600_000.0) >= MOVING_KMH
             var from = 0.0 // fraction of this pair already counted
             while (along[i] >= nextKm) {
                 val f = ((nextKm - along[i - 1]) / seg.coerceAtLeast(1e-9)).coerceIn(from, 1.0)
-                if (pairMoving) acc += (dt * (f - from)).toLong()
+                acc += (movingMs[i] * (f - from)).toLong()
                 splits += Split(splits.size + 1, acc, elevDelta(smoothElev, kmStartIdx, i))
                 acc = 0; from = f
                 kmStartIdx = i
                 nextKm += 1000
             }
-            if (pairMoving) acc += (dt * (1 - from)).toLong()
+            acc += (movingMs[i] * (1 - from)).toLong()
         }
         val rest = (dist - (nextKm - 1000)) / 1000
         if (rest >= 0.1) splits += Split(splits.size + 1, acc, elevDelta(smoothElev, kmStartIdx, pts.size - 1), rest)

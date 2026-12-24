@@ -5,14 +5,17 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import app.lifedata.core.Area
 import app.lifedata.core.CategoryTree
+import app.lifedata.core.Pauses
 import app.lifedata.core.TravelMode
 import app.lifedata.data.ActivityEntity
 import app.lifedata.data.AppDatabase
 import app.lifedata.data.PlaceEntity
 import app.lifedata.data.PointEntity
 import app.lifedata.data.Repository
+import app.lifedata.data.TimeSpent
 import app.lifedata.data.TripEntity
 import app.lifedata.data.VisitEntity
+import app.lifedata.data.nearPrivatePlaces
 import app.lifedata.processing.DayProcessor
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -49,7 +52,7 @@ class CorrectionsKeptTest {
     @Before fun open() = runBlocking {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
         repo = Repository(db)
-        processor = DayProcessor(db, ZoneOffset.UTC)
+        processor = DayProcessor(db, { ZoneOffset.UTC })
         repo.seedIfEmpty()
         homeId = db.places().insert(PlaceEntity(name = "Home", lat = home.first, lon = home.second, radiusM = 60.0, categoryId = CategoryTree.HOME_ID))
         workId = db.places().insert(PlaceEntity(name = "Work", lat = work.first, lon = work.second, radiusM = 60.0, categoryId = 2))
@@ -319,5 +322,113 @@ class CorrectionsKeptTest {
         assertEquals(car, trip.track(car + phone))
         assertEquals(phone, trip.track(phone))
         assertEquals(phone, trip.copy(source = "auto").track(car + phone))
+    }
+
+    /** No moment counts twice in the totals. */
+    private suspend fun assertCountedOnce() {
+        val counted = TimeSpent.entries(visits(), trips(), db.places().allNow()).sortedBy { it.startMs }
+        counted.zipWithNext().forEach { (a, b) -> assertTrue(a.endMs <= b.startMs, "$a overlaps $b") }
+    }
+
+    @Test fun `a stop added during a drive cuts the drive in two`() = runBlocking {
+        val far = 0.5 to 20.0
+        stay(home, t(0), t(9)); travel(home, far, t(9), t(10)); stay(far, t(10), t(17)); processor.processWindow(t(0), t(17))
+        repo.addManualVisit(repo.addPlace("Cafe", 0.25, 20.0, 3), t(9, 20), t(9, 40))
+        repeat(2) {
+            val (a, b) = trips()
+            near(t(9), a.startMs); assertEquals(t(9, 20), a.endMs); assertEquals(t(9, 40), b.startMs); near(t(10), b.endMs)
+            // 55.6 km in the hour, so each third is 18.5 km.
+            assertEquals(18_500.0, a.distanceM, 1_500.0); assertEquals(18_500.0, b.distanceM, 1_500.0)
+            assertCountedOnce()
+            processor.processWindow(t(0), t(17))
+        }
+    }
+
+    @Test fun `a trip corrected on the way keeps growing until you arrive`() = runBlocking {
+        val far = 0.5 to 20.0; val half = 0.25 to 20.0
+        nowIs(10, 30)
+        stay(home, t(0), t(9)); travel(home, half, t(9), t(9, 30)); processor.processWindow(t(0), t(9, 30))
+        repo.setTripMode(trips().single(), TravelMode.TRAIN)
+        travel(half, far, t(9, 30), t(10)); stay(far, t(10), t(10, 30)); processor.processWindow(t(0), t(10, 30))
+        val trip = trips().single()
+        assertEquals("TRAIN", trip.mode)
+        near(t(10), trip.endMs); assertEquals(55_600.0, trip.distanceM, 1_500.0)
+        assertCountedOnce()
+    }
+
+    @Test fun `the walk from the car stays when the car trip arrives`() = runBlocking {
+        val office = work.first + 900 * metre to work.second
+        stay(home, t(0), t(8, 30)); travel(home, work, t(8, 30), t(8, 47)); travel(work, office, t(8, 47), t(8, 58), 1.35f); stay(office, t(8, 58), t(12))
+        processor.processWindow(t(0), t(12))
+        repo.saveCarTrip(TripEntity(startMs = t(8, 30), endMs = t(8, 47), distanceM = 4_000.0, mode = "DRIVING", source = TripEntity.MILEAGE, externalId = "car-1"), emptyList())
+        repeat(2) {
+            assertEquals(listOf("DRIVING", "WALKING"), trips().map { it.mode })
+            assertEquals(900.0, trips().last().distanceM, 150.0)
+            assertCountedOnce()
+            processor.processWindow(t(0), t(12))
+        }
+    }
+
+    @Test fun `how you said you travelled stays when the car trip is updated`() = runBlocking {
+        val car = TripEntity(startMs = t(9), endMs = t(10), distanceM = 9_000.0, mode = "DRIVING", source = TripEntity.MILEAGE, externalId = "car-1")
+        repo.saveCarTrip(car, emptyList())
+        repo.setTripMode(trips().single(), TravelMode.BUS)
+        repo.saveCarTrip(car.copy(endMs = t(10, 5), distanceM = 9_500.0), emptyList())
+        val now = trips().single()
+        assertEquals("BUS", now.mode); assertEquals(9_500.0, now.distanceM); assertEquals(t(10, 5), now.endMs)
+    }
+
+    @Test fun `a longer visit added over a corrected one goes around it`() = runBlocking {
+        nowIs(17)
+        stay(work, t(8), t(17)); processor.processWindow(t(8), t(17))
+        val cafe = repo.addPlace("Cafe", work.first + 300 * metre, work.second, 3)
+        val talk = repo.addPlace("Conference", work.first + 2_000 * metre, work.second, 2)
+        repo.addManualVisit(cafe, t(12), t(12, 30)); repo.addManualVisit(talk, t(10), t(15))
+        repeat(2) {
+            assertEquals(listOf(workId, talk, cafe, talk, workId), visits().map { it.placeId })
+            assertNoOverlap(); assertCountedOnce()
+            processor.processWindow(t(8), t(17))
+        }
+    }
+
+    @Test fun `a note at a stop stays with the joined trip and comes back when it's undone`() = runBlocking {
+        val shop = 0.25 to 20.0; val far = 0.5 to 20.0
+        stay(home, t(0), t(9)); travel(home, shop, t(9), t(9, 30))
+        db.points().insertAll((0..4).map { fix(t(9, 30) + it * 5 * 60_000L, shop.first, shop.second) })
+        travel(shop, far, t(9, 50), t(10, 20)); stay(far, t(10, 20), t(17)); processor.processWindow(t(0), t(17))
+        repo.setNote(visits()[1], "Order the part")
+        val (a, b) = trips()
+        repo.joinTrips(a, b)
+        assertEquals(listOf<String?>("Order the part"), Pauses.decode(trips().single().pauses).map { it.note })
+        assertTrue(processor.undoTrip(trips().single()))
+        assertEquals(2, trips().size)
+        assertEquals(listOf(null, "Order the part", null), visits().map { it.note })
+        assertCountedOnce()
+    }
+
+    @Test fun `overlaps left by earlier versions are tidied once and for all`() = runBlocking {
+        fun kept(place: Long, from: Long, to: Long) = VisitEntity(startMs = from, endMs = to, placeId = place, source = "manual", locked = true, fixed = VisitEntity.FIXED_BOTH)
+        db.visits().insertAll(listOf(kept(homeId, t(10), t(15)), kept(workId, t(12), t(12, 30))))
+        db.trips().insertAll(listOf(TripEntity(startMs = t(9), endMs = t(10, 30), distanceM = 9_000.0, mode = "DRIVING")))
+        repeat(2) {
+            repo.mendOverlaps()
+            assertEquals(listOf(homeId, workId, homeId), visits().map { it.placeId })
+            assertEquals(listOf(t(9) to t(10)), trips().map { it.startMs to it.endMs })
+            assertNoOverlap(); assertCountedOnce()
+        }
+    }
+
+    @Test fun `heights are never asked for near a private place`() = runBlocking {
+        repo.setPlacePrivate(db.places().byIdNow(homeId)!!, true)
+        val near = db.nearPrivatePlaces()
+        assertTrue(near(home.first, home.second)); assertTrue(near(home.first + 100 * metre, home.second)); assertFalse(near(work.first, work.second))
+    }
+
+    @Test fun `the whole track is exported in stretches, without the private part`() = runBlocking {
+        repo.setPlacePrivate(db.places().byIdNow(homeId)!!, true)
+        val days = listOf(0, 10, 45, 100)
+        db.points().insertAll(days.map { fix(t(12) - it * 86_400_000L, work.first, work.second) } + fix(t(13), home.first, home.second))
+        val out = StringBuilder().also { repo.exportGpx(it) }
+        assertEquals(days.size, out.lines().count { "<trkpt" in it })
     }
 }

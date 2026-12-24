@@ -15,6 +15,7 @@ import app.lifedata.data.PointEntity
 import app.lifedata.data.TripEntity
 import app.lifedata.data.dataLock
 import com.dropbox.core.v2.DbxClientV2
+import com.dropbox.core.v2.files.GetMetadataErrorException
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.sync.withLock
@@ -52,9 +53,8 @@ class MileageLogImport(private val context: Context) {
         for (entry in plan.fetch) {
             val text = runCatching { read(c, "$folder/${entry.path.trimStart('/')}") }.getOrNull() ?: continue
             val trip = try { MileageLog.parseTrip(text) } catch (e: MileageLog.NewerVersionException) { skipped++; continue } catch (e: Exception) { continue }
-            val old = existing[trip.id]
-            upsert(trip, MileageLog.withoutTrack(text), old)
-            if (old == null) added++ else updated++
+            save(trip, MileageLog.withoutTrack(text))
+            if (trip.id !in existing) added++ else updated++
         }
         for (r in plan.remove) {
             val old = existing[r.id] ?: continue
@@ -86,27 +86,13 @@ class MileageLogImport(private val context: Context) {
         }
     }
 
-    private suspend fun upsert(t: MileageLog.Trip, details: String, old: TripEntity?) = dataLock.withLock {
-        val db = app.db
-        // Deleted while its file was being read.
-        if (t.id in db.removed().externalIds()) return@withLock
+    private suspend fun save(t: MileageLog.Trip, details: String) {
         val distanceM = (t.distanceKm ?: 0.0) * 1000
         val title = t.title?.takeIf { !it.startsWith("Trip ") } ?: listOfNotNull(t.startPlace, t.endPlace).takeIf { it.isNotEmpty() }?.joinToString(" → ")
-        val row = TripEntity(
-            id = old?.id ?: 0, startMs = t.startMs, endMs = t.endMs, distanceM = distanceM, mode = TravelMode.DRIVING.name,
+        app.repo.saveCarTrip(TripEntity(
+            startMs = t.startMs, endMs = t.endMs, distanceM = distanceM, mode = TravelMode.DRIVING.name,
             source = SOURCE, externalId = t.id, revision = t.revision, title = title, extJson = details,
-        )
-        if (old != null) {
-            db.points().deleteSourceBetween(SOURCE, old.startMs, old.endMs)
-            db.trips().update(row)
-        } else db.trips().insertAll(listOf(row))
-        // The car trip replaces what the phone guessed for that time: drop overlapping automatic
-        // trips and any brief "visits" (traffic lights, queues) inside it.
-        db.trips().betweenNow(t.startMs, t.endMs).filter { it.source == "auto" }.forEach { db.trips().delete(it.id) }
-        db.visits().betweenNow(t.startMs, t.endMs)
-            .filter { !it.isKept && it.startMs >= t.startMs - 60_000 && it.endMs <= t.endMs + 60_000 }
-            .forEach { db.visits().delete(it.id) }
-        if (t.track.isNotEmpty()) db.points().insertAll(t.track.map {
+        ), t.track.map {
             PointEntity(timeMs = it.timeMs, lat = it.lat, lon = it.lon, accuracyM = it.accuracyM ?: 10f, speedMps = it.speedMps, source = SOURCE, altitudeM = it.altM)
         })
     }
@@ -115,7 +101,12 @@ class MileageLogImport(private val context: Context) {
         .ifEmpty { listOf("/mileage", "/MileageLog", "/LifeData/MileageLog") }
 
     private fun findFolder(c: DbxClientV2): String? = candidates().firstOrNull { f ->
-        runCatching { c.files().getMetadata("$f/manifest.json") }.isSuccess
+        try {
+            c.files().getMetadata("$f/manifest.json"); true
+        } catch (e: GetMetadataErrorException) {
+            // Not there. Anything else, such as no connection, says nothing about whether it is.
+            if (e.errorValue.isPath && e.errorValue.pathValue.isNotFound) false else throw e
+        }
     }
 
     private fun read(c: DbxClientV2, path: String): String {

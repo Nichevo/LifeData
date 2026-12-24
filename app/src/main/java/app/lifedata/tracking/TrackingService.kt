@@ -5,11 +5,14 @@ import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
+import android.location.LocationManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -118,11 +121,39 @@ class TrackingService : LifecycleService() {
     private fun started() {
         if (recording) return
         recording = true
-        val now = System.currentTimeMillis()
-        val since = prefs.lastSeenMs
-        if (since > 0 && now - since >= OUTAGE_MS) savingOutage = app.appScope.launch { app.db.outages().insert(OutageEntity(startMs = since, endMs = now)) }
-        prefs.lastSeenMs = now
+        val since = listOf(prefs.lastSeenMs, prefs.locationOffMs).filter { it > 0 }.minOrNull() ?: 0L
+        prefs.locationOffMs = 0
+        if (locationOn(this)) backSince(since)
+        else prefs.locationOffMs = since.takeIf { it > 0 } ?: System.currentTimeMillis()
+        ContextCompat.registerReceiver(this, locationSwitch, IntentFilter(LocationManager.MODE_CHANGED_ACTION), ContextCompat.RECEIVER_EXPORTED)
         RecorderCheck.clear(this)
+    }
+
+    /** Fixes can arrive again after none could since [ms]. */
+    private fun backSince(ms: Long) {
+        val now = System.currentTimeMillis()
+        if (ms > 0 && now - ms >= OUTAGE_MS) savingOutage = app.appScope.launch { app.db.outages().insert(OutageEntity(startMs = ms, endMs = now)) }
+        prefs.lastSeenMs = now
+    }
+
+    /**
+     * Location switched off in the phone's settings leaves the recorder running with nothing arriving.
+     * That time is noted just as if it had been stopped, so it isn't taken for staying put.
+     */
+    private val locationSwitch = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!recording) return
+            val off = prefs.locationOffMs
+            if (!locationOn(context)) { if (off == 0L) prefs.locationOffMs = System.currentTimeMillis() }
+            else if (off > 0) {
+                prefs.locationOffMs = 0
+                backSince(off)
+                RecorderCheck.clear(context)
+                // Where you are now may be nowhere near where you were.
+                recent.clear()
+                settle()
+            }
+        }
     }
 
     override fun onCreate() {
@@ -293,7 +324,10 @@ class TrackingService : LifecycleService() {
 
     override fun onDestroy() {
         running = false
-        if (recording) prefs.lastSeenMs = System.currentTimeMillis()
+        if (recording) {
+            prefs.lastSeenMs = System.currentTimeMillis()
+            unregisterReceiver(locationSwitch)
+        }
         stopSettling()
         getSystemService(AlarmManager::class.java).cancel(quietCheck)
         fused.removeLocationUpdates(callback)
@@ -303,7 +337,7 @@ class TrackingService : LifecycleService() {
     }
 
     private fun notification(): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 0, MainActivity.intent(this), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, LifeDataApp.CHANNEL_TRACKING)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.notification_recording))
@@ -342,6 +376,9 @@ class TrackingService : LifecycleService() {
         /** Whether the recorder is alive in this process. */
         @Volatile var running = false
             private set
+
+        /** Whether Location is switched on in the phone's settings. */
+        fun locationOn(context: Context) = context.getSystemService(LocationManager::class.java).isLocationEnabled
 
         fun hasPermission(context: Context) =
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED

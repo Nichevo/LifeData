@@ -40,6 +40,8 @@ import app.lifedata.ui.ScreenTitle
 import app.lifedata.ui.SectionLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.io.OutputStream
 
 @Composable
 fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
@@ -50,6 +52,7 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
     val pointsToday by vm.pointsToday.collectAsState()
     val importStatus by vm.importStatus.collectAsState()
     var message by remember { mutableStateOf<String?>(null) }
+    var exported by remember { mutableStateOf<String?>(null) }
     var refreshKey by remember { mutableStateOf(0) }
     val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
     androidx.compose.runtime.DisposableEffect(lifecycle) {
@@ -64,17 +67,16 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
         onDispose { lifecycle.removeObserver(obs) }
     }
 
-    fun export(uri: Uri?, make: suspend () -> String) {
+    fun export(uri: Uri?, write: suspend (Appendable) -> Unit) {
         uri ?: return
+        exported = "Exporting…"
         vm.io {
-            val text = make()
-            withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } }
-            message = "Exported."
+            exported = runCatching { context.openToWrite(uri).bufferedWriter().use { write(it) } }.fold({ "Exported." }, { "Couldn't export: ${it.message ?: "that file can't be written to"}" })
         }
     }
-    val csv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { u -> export(u) { Exporters.csv(vm.repo.exportRows()) } }
-    val geojson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/geo+json")) { u -> export(u) { Exporters.geoJson(vm.repo.exportRows()) } }
-    val gpx = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/gpx+xml")) { u -> export(u) { Exporters.gpx(vm.repo.exportPoints()) } }
+    val csv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { u -> export(u) { it.append(Exporters.csv(vm.repo.exportRows())) } }
+    val geojson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/geo+json")) { u -> export(u) { it.append(Exporters.geoJson(vm.repo.exportRows())) } }
+    val gpx = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/gpx+xml")) { u -> export(u) { vm.repo.exportGpx(it) } }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         vm.io { readText(context, uri)?.let { vm.importGoogle(it) } }
@@ -87,7 +89,7 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text("Recording", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Text(
-                        if (recording) "Mode: ${prefs.mode.lowercase()}, $pointsToday points today" + (latest?.let { ", last fix " + Fmt.clock(it.timeMs, vm.zone) } ?: "")
+                        if (recording) "Mode: ${prefs.mode.lowercase()}, $pointsToday points today" + (latest?.let { ", last fix " + Fmt.dayAndClock(it.timeMs, vm.zone) } ?: "")
                         else "Off", color = Quiet, fontSize = 12.5.sp,
                     )
                 }
@@ -112,6 +114,7 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
             OutlinedButton(onClick = { geojson.launch("lifedata.geojson") }, modifier = Modifier.weight(1f)) { Text("GeoJSON") }
             OutlinedButton(onClick = { gpx.launch("lifedata.gpx") }, modifier = Modifier.weight(1f)) { Text("GPX") }
         }
+        exported?.let { Text(it, Modifier.padding(top = 6.dp), color = Ink, fontSize = 13.sp) }
         Text("Tip: you can also save straight into any folder, including Dropbox, from the file picker.",
             Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp)
 
@@ -130,6 +133,10 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
         androidx.compose.foundation.layout.Spacer(Modifier.padding(bottom = 24.dp))
     }
 }
+
+/** Opens a file you picked for writing, emptying it first: without that, a shorter export would leave the end of a longer one behind. */
+internal fun Context.openToWrite(uri: Uri): OutputStream =
+    (runCatching { contentResolver.openOutputStream(uri, "wt") }.getOrNull() ?: contentResolver.openOutputStream(uri)) ?: throw IOException("that file can't be opened")
 
 private suspend fun readText(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
     context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }

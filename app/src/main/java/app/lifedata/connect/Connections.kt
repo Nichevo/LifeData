@@ -98,15 +98,18 @@ object HealthData {
 object CalendarData {
     fun allowed(context: Context) = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
-    /** Timed events (not all-day ones) between the two times, from every calendar on the phone. */
+    /** Timed events (not all-day ones) you didn't turn down, between the two times, from every calendar on the phone. */
     fun events(context: Context, startMs: Long, endMs: Long): List<Happening> {
         if (!allowed(context)) return emptyList()
         val out = mutableListOf<Happening>()
-        val proj = arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY)
+        val proj = arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY,
+            CalendarContract.Instances.STATUS, CalendarContract.Instances.SELF_ATTENDEE_STATUS)
         runCatching {
             CalendarContract.Instances.query(context.contentResolver, proj, startMs, endMs)?.use { c ->
                 while (c.moveToNext()) {
                     if (c.getInt(3) == 1) continue
+                    // Called off, or you said no.
+                    if (!c.isNull(4) && c.getInt(4) == CalendarContract.Instances.STATUS_CANCELED || c.getInt(5) == CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED) continue
                     out += Happening(c.getString(0) ?: "Event", c.getLong(1), c.getLong(2), "Calendar")
                 }
             }

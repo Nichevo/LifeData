@@ -3,6 +3,7 @@ package app.lifedata.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,9 +85,10 @@ fun InsightsScreen(
     val places by vm.places.collectAsState()
     val tree by vm.tree.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val engine by produceState<InsightEngine?>(null, entries, places, tree) {
+    val days by vm.days.collectAsState()
+    val engine by produceState<InsightEngine?>(null, entries, places, tree, days) {
         value = withContext(Dispatchers.Default) {
-            InsightEngine(entries, places.associate { it.id to it.name }, places.associate { it.id to it.city }, tree, vm.zone, System.currentTimeMillis())
+            InsightEngine(entries, places.associate { it.id to it.name }, places.associate { it.id to it.city }, tree, days, System.currentTimeMillis())
         }
     }
 
@@ -345,14 +347,14 @@ private fun yearAnchor(year: Int, today: LocalDate) = if (year == today.year) to
 private fun YearView(vm: MainViewModel, e: InsightEngine, onOpenDay: (LocalDate, Boolean) -> Unit) {
     val today = LocalDate.now(vm.zone)
     val thisYear = today.year
-    val years = e.visits.map { java.time.Instant.ofEpochMilli(it.startMs).atZone(java.time.ZoneId.systemDefault()).year }.distinct().sortedDescending().ifEmpty { listOf(thisYear) }
+    val years = e.visits.map { vm.days.value.date(it.startMs).year }.distinct().sortedDescending().ifEmpty { listOf(thisYear) }
     // The day the grid is centred on; its year is the one reviewed below.
     var anchor by remember { mutableStateOf(yearAnchor(years.first(), today)) }
     val year = anchor.year
     val y by produceState<YearReview?>(null, e, year) { value = withContext(Dispatchers.Default) { e.year(year) } }
 
-    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        years.take(5).forEach { yr -> FilterChip(selected = yr == year, onClick = { anchor = yearAnchor(yr, today) }, label = { Text("$yr") }) }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        years.forEach { yr -> FilterChip(selected = yr == year, onClick = { anchor = yearAnchor(yr, today) }, label = { Text("$yr") }) }
     }
     Spacer(Modifier.height(10.dp))
     DayGridCard(vm, anchor, { anchor = it }, onOpenDay)

@@ -1,20 +1,22 @@
 package app.lifedata.processing
 
 import android.content.Context
+import android.location.Address
 import android.location.Geocoder
 import android.os.Build
 import app.lifedata.core.OsmCategories
 import app.lifedata.data.PlaceEntity
 import app.lifedata.data.Repository
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 
 /**
  * Gives new places a real name ("Pak'nSave", "12 Smith Street") and, where the map knows
@@ -83,7 +85,15 @@ class PlaceNamer(private val context: Context, private val repo: Repository) {
         if (!Geocoder.isPresent()) return null
         val g = Geocoder(context, Locale.getDefault())
         val address = if (Build.VERSION.SDK_INT >= 33) {
-            suspendCoroutine { cont -> g.getFromLocation(lat, lon, 1) { cont.resume(it.firstOrNull()) } }
+            // It can also fail, or on some phones never answer, and naming mustn't wait for it for ever.
+            withTimeoutOrNull(15_000) {
+                suspendCancellableCoroutine { cont ->
+                    g.getFromLocation(lat, lon, 1, object : Geocoder.GeocodeListener {
+                        override fun onGeocode(addresses: MutableList<Address>) { if (cont.isActive) cont.resume(addresses.firstOrNull()) }
+                        override fun onError(errorMessage: String?) { if (cont.isActive) cont.resume(null) }
+                    })
+                }
+            }
         } else {
             runCatching { g.getFromLocation(lat, lon, 1)?.firstOrNull() }.getOrNull()
         } ?: return null

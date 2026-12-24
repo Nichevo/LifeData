@@ -14,7 +14,7 @@ class DayGlanceTest {
     private val mon = LocalDate.of(2026, 12, 14)
     private fun at(d: LocalDate, h: Int, m: Int = 0) = d.atTime(h, m).atZone(zone).toInstant().toEpochMilli()
     private fun glance(e: List<TimeEntry>, trips: List<TripInfo> = emptyList()) =
-        DayGlance(e, trips, names, tree, zone, at(mon.plusDays(5), 12))
+        DayGlance(e, trips, names, tree, LocalDays(zone), at(mon.plusDays(5), 12))
 
     private val workday = listOf(
         TimeEntry(at(mon.minusDays(1), 18), at(mon, 8), 1, 1),

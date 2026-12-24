@@ -16,19 +16,21 @@ object RestoreFiles {
     private fun File.part(p: String) = File(path + p)
 
     /** The database version inside a copy, or null if it isn't a database. */
-    fun versionOf(bytes: ByteArray): Int? {
+    fun versionOf(copy: File): Int? {
+        val bytes = copy.inputStream().use { i -> ByteArray(100).let { b -> var n = 0; while (n < b.size) { val r = i.read(b, n, b.size - n); if (r < 0) break; n += r }; b.copyOf(n) } }
         if (bytes.size < 100 || String(bytes, 0, 16, Charsets.ISO_8859_1) != HEADER) return null
         return (60..63).fold(0) { v, i -> (v shl 8) or (bytes[i].toInt() and 0xFF) }
     }
 
-    /** Leaves [bytes] to be swapped in at the next start. Throws, changing nothing, if this app couldn't open them. */
-    fun stage(db: File, bytes: ByteArray, newestVersion: Int) {
-        val version = versionOf(bytes)
+    /** Somewhere on the same disk as the database to put a copy together before [stage]. */
+    fun scratch(db: File) = File(db.parentFile, "restore-part.db")
+
+    /** Leaves [copy] to be swapped in at the next start, moving it there. Throws, changing nothing, if this app couldn't open it. */
+    fun stage(db: File, copy: File, newestVersion: Int) {
+        val version = versionOf(copy)
         require(version != null && version > 0) { "That backup isn't a LifeData database." }
         require(version <= newestVersion) { "That backup was made by a newer LifeData. Update the app, then restore it." }
-        val part = File(db.parentFile, "restore-part.db")
-        part.writeBytes(bytes)
-        put(part, waiting(db))
+        put(copy, waiting(db))
     }
 
     fun canUndo(db: File) = before(db).exists()

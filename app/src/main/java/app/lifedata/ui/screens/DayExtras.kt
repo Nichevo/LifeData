@@ -64,9 +64,10 @@ fun DaySummary(vm: MainViewModel, day: LocalDate) {
     val trips by vm.trips.collectAsState()
     val places by vm.places.collectAsState()
     val tree by vm.tree.collectAsState()
-    val headline by produceState<String?>(null, day, entries, trips, places, tree) {
+    val days by vm.days.collectAsState()
+    val headline by produceState<String?>(null, day, entries, trips, places, tree, days) {
         value = withContext(Dispatchers.Default) {
-            DayGlance(entries, trips, places.associate { it.id to it.name }, tree, vm.zone, System.currentTimeMillis()).headline(day)
+            DayGlance(entries, trips, places.associate { it.id to it.name }, tree, days, System.currentTimeMillis()).headline(day)
         }
     }
     val weather = rememberWeather(vm, day)
@@ -84,9 +85,10 @@ fun OnThisDayCard(vm: MainViewModel, day: LocalDate, onOpenDay: (LocalDate) -> U
     val places by vm.places.collectAsState()
     val tree by vm.tree.collectAsState()
     // The entry list is refreshed every minute; earlier years only change when something is added or edited.
-    val past by produceState<List<OnThisDay>>(emptyList(), day, entries.size, places, tree) {
+    val days by vm.days.collectAsState()
+    val past by produceState<List<OnThisDay>>(emptyList(), day, entries.size, places, tree, days) {
         value = withContext(Dispatchers.Default) {
-            InsightEngine(entries, places.associate { it.id to it.name }, places.associate { it.id to it.city }, tree, vm.zone, System.currentTimeMillis()).onThisDay(day)
+            InsightEngine(entries, places.associate { it.id to it.name }, places.associate { it.id to it.city }, tree, days, System.currentTimeMillis()).onThisDay(day)
         }
     }
     if (past.isEmpty()) return

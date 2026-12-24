@@ -71,7 +71,7 @@ fun DrillScreen(
     val trips by vm.trips.collectAsState()
     val range = rollups.rangeContaining(date, period)
     val byMode = if (drill.travelMs <= 0) emptyList() else trips
-        .map { it.mode to minOf(it.endMs, now, range.endMs(vm.zone)) - maxOf(it.startMs, range.startMs(vm.zone)) }.filter { it.second > 0 }
+        .map { it.mode to minOf(it.endMs, now, range.endMs(rollups.days)) - maxOf(it.startMs, range.startMs(rollups.days)) }.filter { it.second > 0 }
         .groupBy({ it.first }, { it.second }).map { (mode, ms) -> Triple(mode, ms.size, ms.sum()) }.sortedByDescending { it.third }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -86,7 +86,7 @@ fun DrillScreen(
             Column(Modifier.padding(14.dp)) {
                 val mine = entries.filter { tree.isWithin(it.categoryId, categoryId) }
                 HistoryChart("Per ${period.name.lowercase()}, last ${historyCount(period)}", rollups.barsAround(mine, date, today, period), date, today, period, rollups,
-                    Fmt.color(node.colorArgb)) { day = it.toEpochDay() }
+                    Fmt.color(node.colorArgb), entries.minOfOrNull { it.startMs }) { day = it.toEpochDay() }
                 val was = rollups.totals(entries, date, period, parentId = node.parentId, upToMs = now).firstOrNull { it.category.id == categoryId }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     Text("${if (names.isCurrent) names.ago else names.title}: ${Fmt.duration(drill.totalMs)}", Modifier.weight(1f), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)

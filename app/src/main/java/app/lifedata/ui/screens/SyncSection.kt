@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -26,7 +28,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.biometric.BiometricManager
@@ -81,7 +85,7 @@ fun SyncSection(vm: MainViewModel, refreshKey: Int) {
         } else {
             Text("Connected. Syncs nightly on Wi-Fi while charging: CSV, GeoJSON, daily GPX" + if (hasPass) ", and an encrypted backup." else ".",
                 Modifier.padding(14.dp), color = Ink, fontSize = 14.sp)
-            status?.let { Text(it + (prefs.lastSyncMs.takeIf { t -> t > 0 }?.let { t -> " (" + Fmt.clock(t, vm.zone) + ")" } ?: ""),
+            status?.let { Text(it + (prefs.lastSyncMs.takeIf { t -> t > 0 }?.let { t -> " (" + Fmt.dayAndClock(t, vm.zone) + ")" } ?: ""),
                 Modifier.padding(horizontal = 14.dp), color = Quiet, fontSize = 12.5.sp) }
             Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
@@ -102,7 +106,7 @@ fun SyncSection(vm: MainViewModel, refreshKey: Int) {
         Card {
             Text("Checked automatically when you open LifeData and about every hour. LifeData only reads that folder, never changes it.",
                 Modifier.padding(14.dp), color = Ink, fontSize = 14.sp)
-            carStatus?.let { Text(it + (prefs.mileageLastMs.takeIf { t -> t > 0 }?.let { t -> " (" + Fmt.clock(t, vm.zone) + ")" } ?: ""),
+            carStatus?.let { Text(it + (prefs.mileageLastMs.takeIf { t -> t > 0 }?.let { t -> " (" + Fmt.dayAndClock(t, vm.zone) + ")" } ?: ""),
                 Modifier.padding(horizontal = 14.dp), color = Quiet, fontSize = 12.5.sp) }
             androidx.compose.material3.OutlinedTextField(
                 folder, { folder = it }, singleLine = true,
@@ -155,7 +159,7 @@ fun SyncSection(vm: MainViewModel, refreshKey: Int) {
         }
     }
 
-    if (askPass) PassDialog("Backup passphrase", "At least 8 characters. Write it down: it can't be recovered.", onDismiss = { askPass = false }) { p ->
+    if (askPass) PassDialog("Backup passphrase", "At least 8 characters. Write it down: it can't be recovered.", setting = true, onDismiss = { askPass = false }) { p ->
         prefs.backupPassphrase = p; hasPass = true; askPass = false
         if (connected) SyncWorker.runNow(context)
     }
@@ -194,8 +198,17 @@ private fun describe(b: DropboxSync.Backup, zone: ZoneId): String {
 }
 
 @Composable
-private fun PassDialog(title: String, body: String, onDismiss: () -> Unit, extra: @Composable () -> Unit = {}, onOk: (String) -> Unit) {
+private fun PassDialog(
+    title: String, body: String, onDismiss: () -> Unit, extra: @Composable () -> Unit = {},
+    /** Choosing a new one: typed twice, because a slip would lock you out of every backup made with it. */
+    setting: Boolean = false, onOk: (String) -> Unit,
+) {
     var p by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var show by remember { mutableStateOf(false) }
+    val hidden = if (show) VisualTransformation.None else PasswordVisualTransformation()
+    // Keeps the keyboard from learning it, and from changing what you typed.
+    val keyboard = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -203,11 +216,18 @@ private fun PassDialog(title: String, body: String, onDismiss: () -> Unit, extra
             Column {
                 Text(body, fontSize = 13.sp)
                 extra()
-                OutlinedTextField(p, { p = it }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                OutlinedTextField(p, { p = it }, singleLine = true, visualTransformation = hidden, keyboardOptions = keyboard,
                     label = { Text("Passphrase") }, modifier = Modifier.padding(top = 8.dp))
+                if (setting) OutlinedTextField(again, { again = it }, singleLine = true, visualTransformation = hidden, keyboardOptions = keyboard,
+                    label = { Text("The same again") }, isError = again.isNotEmpty() && !p.startsWith(again),
+                    supportingText = { if (again.isNotEmpty() && !p.startsWith(again)) Text("These don't match") }, modifier = Modifier.padding(top = 8.dp))
+                Row(Modifier.clickable { show = !show }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(show, { show = it })
+                    Text("Show it", fontSize = 14.sp)
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { onOk(p) }, enabled = p.length >= 8) { Text("OK") } },
+        confirmButton = { TextButton(onClick = { onOk(p) }, enabled = p.length >= 8 && (!setting || p == again)) { Text("OK") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

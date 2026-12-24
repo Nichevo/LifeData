@@ -1,11 +1,9 @@
 package app.lifedata.core
 
 import java.time.DayOfWeek
-import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
-import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -52,15 +50,15 @@ class InsightEngine(
     private val placeNames: Map<Long, String>,
     private val placeTowns: Map<Long, String?>,
     private val tree: CategoryTree,
-    private val zone: ZoneId,
+    private val days: LocalDays,
     private val now: Long,
 ) {
     val visits = entries.filter { it.placeId != null }.sortedBy { it.startMs }
     val trips = entries.filter { it.placeId == null }.sortedBy { it.startMs }
     private fun name(id: Long) = placeNames[id] ?: "a place"
-    private fun date(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
-    private fun zdt(ms: Long): ZonedDateTime = Instant.ofEpochMilli(ms).atZone(zone)
-    private fun start(d: LocalDate) = d.atStartOfDay(zone).toInstant().toEpochMilli()
+    private fun date(ms: Long) = days.date(ms)
+    private fun zdt(ms: Long): ZonedDateTime = days.at(ms)
+    private fun start(d: LocalDate) = days.startOf(d)
     private fun clip(e: TimeEntry, s: Long, t: Long) = (minOf(e.endMs, t) - maxOf(e.startMs, s)).coerceAtLeast(0)
     private fun isHome(e: TimeEntry) = tree.isWithin(e.categoryId, HOME)
     private fun isWork(e: TimeEntry) = tree.isWithin(e.categoryId, WORK)

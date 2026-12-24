@@ -56,20 +56,39 @@ object Exporters {
         return "{\"type\":\"FeatureCollection\",\"features\":[\n$features\n]}\n"
     }
 
-    fun gpx(points: List<GeoPoint>, name: String = "LifeData export"): String = buildString {
-        appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-        appendLine("""<gpx version="1.1" creator="LifeData" xmlns="http://www.topografix.com/GPX/1/1">""")
-        appendLine("  <trk><name>${xmlEscape(name)}</name><trkseg>")
-        for (p in points.sortedBy { it.timeMs }) {
-            appendLine("""    <trkpt lat="${p.lat}" lon="${p.lon}"><time>${Instant.ofEpochMilli(p.timeMs)}</time></trkpt>""")
-        }
-        appendLine("  </trkseg></trk>")
-        appendLine("</gpx>")
+    fun gpx(points: List<GeoPoint>, name: String = "LifeData export"): String = buildString { gpx(this, name) { it(points) } }
+
+    /**
+     * Writes a track to [out] a stretch at a time, because years of points don't fit in memory at once.
+     * [stretches] passes them on in order.
+     */
+    inline fun gpx(out: Appendable, name: String, stretches: ((List<GeoPoint>) -> Unit) -> Unit) {
+        out.append(gpxStart(name))
+        stretches { points -> points.sortedBy { it.timeMs }.forEach { out.append(gpxPoint(it)) } }
+        out.append(GPX_END)
     }
+
+    fun gpxStart(name: String) = """<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="LifeData" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk><name>${xmlEscape(name)}</name><trkseg>
+"""
+    fun gpxPoint(p: GeoPoint) = """    <trkpt lat="${p.lat}" lon="${p.lon}"><time>${Instant.ofEpochMilli(p.timeMs)}</time></trkpt>""" + "\n"
+    const val GPX_END = "  </trkseg></trk>\n</gpx>\n"
 
     private fun csvCell(s: String) =
         if (s.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) "\"" + s.replace("\"", "\"\"") + "\"" else s
 
-    private fun jsonEscape(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
-    private fun xmlEscape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    private fun jsonEscape(s: String) = buildString(s.length) {
+        for (c in s) when {
+            c == '"' || c == '\\' -> append('\\').append(c)
+            c == '\n' -> append("\\n")
+            c == '\t' -> append("\\t")
+            c == '\r' -> append("\\r")
+            c < ' ' -> append("\\u%04x".format(c.code))
+            else -> append(c)
+        }
+    }
+
+    /** Control characters aren't allowed in XML at all. */
+    private fun xmlEscape(s: String) = s.filter { it >= ' ' || it == '\n' || it == '\t' }.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 }

@@ -17,13 +17,15 @@ class RestoreFilesTest {
     private fun wal() = File(db.path + "-wal")
 
     /** Enough of a database file to be recognised, with [tag] to tell copies apart. */
-    private fun copy(version: Int, tag: Byte) = ByteArray(200).also {
+    private fun database(version: Int, tag: Byte) = ByteArray(200).also {
         "SQLite format 3\u0000".toByteArray().copyInto(it)
         it[63] = version.toByte(); it[150] = tag
     }
+    private fun file(bytes: ByteArray) = RestoreFiles.scratch(db).apply { writeBytes(bytes) }
+    private fun copy(version: Int, tag: Byte) = file(database(version, tag))
     private fun tag() = db.readBytes()[150].toInt()
 
-    @Before fun start() { db = File(dir.root, "lifedata.db"); db.writeBytes(copy(9, 1)); wal().writeText("recent") }
+    @Before fun start() { db = File(dir.root, "lifedata.db"); db.writeBytes(database(9, 1)); wal().writeText("recent") }
 
     @Test fun `a restore waits for the next start, and can be undone`() {
         RestoreFiles.stage(db, copy(7, 2), 9)
@@ -57,7 +59,7 @@ class RestoreFilesTest {
     }
 
     @Test fun `other files and newer versions are refused before anything changes`() {
-        assertFailsWith<IllegalArgumentException> { RestoreFiles.stage(db, "not a database".toByteArray(), 9) }
+        assertFailsWith<IllegalArgumentException> { RestoreFiles.stage(db, file("not a database".toByteArray()), 9) }
         assertFailsWith<IllegalArgumentException> { RestoreFiles.stage(db, copy(10, 2), 9) }
         RestoreFiles.applyPending(db)
         assertEquals(1, tag())

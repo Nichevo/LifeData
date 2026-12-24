@@ -67,4 +67,10 @@ class GoogleTimelineImportTest {
     fun `unknown json gives empty result`() {
         assertEquals(true, GoogleTimelineImport.parse("""{"hello":1}""").isEmpty)
     }
+
+    @Test
+    fun `a motorbike ride is a drive, not a bike ride`() {
+        val text = """{"semanticSegments":[{"startTime":"2025-12-01T17:00:00Z","endTime":"2025-12-01T17:30:00Z","activity":{"distanceMeters":4000,"topCandidate":{"type":"MOTORCYCLING"}}}]}"""
+        assertEquals(TravelMode.DRIVING, GoogleTimelineImport.parse(text).trips.single().mode)
+    }
 }

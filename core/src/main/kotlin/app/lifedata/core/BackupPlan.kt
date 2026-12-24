@@ -19,5 +19,5 @@ object BackupPlan {
      * LifeData is left alone.
      */
     fun expired(names: List<String>): List<String> =
-        names.filter { DAY.matches(it) }.sortedDescending().drop(DAYS) + names.filter { MONTH.matches(it) }.sortedDescending().drop(MONTHS)
+        names.distinct().filter { DAY.matches(it) }.sortedDescending().drop(DAYS) + names.distinct().filter { MONTH.matches(it) }.sortedDescending().drop(MONTHS)
 }

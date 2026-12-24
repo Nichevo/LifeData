@@ -46,7 +46,6 @@ import app.lifedata.ui.MainViewModel
 import app.lifedata.ui.MapPin
 import app.lifedata.ui.Quiet
 import app.lifedata.ui.SectionLabel
-import java.time.Instant
 import java.time.format.DateTimeFormatter
 
 /** The few things LifeData couldn't work out, each settled in a tap or two. */
@@ -57,10 +56,11 @@ fun NeedsALookScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, 
     val tree by vm.tree.collectAsState()
     var naming by remember { mutableStateOf<PlaceEntity?>(null) }
     var merging by remember { mutableStateOf<PlaceEntity?>(null) }
+    var mergeInto by remember { mutableStateOf<Pair<PlaceEntity, PlaceEntity>?>(null) }
     var filing by remember { mutableStateOf<PlaceEntity?>(null) }
     var retyping by remember { mutableStateOf<TripEntity?>(null) }
     val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM")
-    fun date(ms: Long) = dayFmt.format(Instant.ofEpochMilli(ms).atZone(vm.zone))
+    fun date(ms: Long) = dayFmt.format(vm.days.value.at(ms))
     fun about(p: PlaceToCheck) = "${p.visits} ${if (p.visits == 1) "visit" else "visits"}, ${Fmt.duration(p.ms)} · last ${date(p.lastMs)}"
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
@@ -87,7 +87,7 @@ fun NeedsALookScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, 
         section("Doubtful trips", look.trips, { "trip-${it.trip.id}" }) { t ->
             val trip = t.trip
             Thing("${modeName(modeOf(trip.mode))}, ${Fmt.distance(trip.distanceM)} in ${Fmt.duration(trip.endMs - trip.startMs)}",
-                "${date(trip.startMs)}, ${Fmt.clock(trip.startMs, vm.zone)} · ${t.why}", { onTrip(trip.startMs, trip.endMs) }) {
+                "${date(trip.startMs)}, ${Fmt.clock(trip.startMs, vm.zoneAt(trip.startMs))} · ${t.why}", { onTrip(trip.startMs, trip.endMs) }) {
                 t.likely.forEachIndexed { i, m -> Chip(modeName(m), i == 0) { vm.io { vm.repo.setTripMode(trip, m) } } }
                 Chip("More…") { retyping = trip }
                 Chip("It's right") { vm.io { vm.repo.confirmTrip(trip) } }
@@ -113,9 +113,10 @@ fun NeedsALookScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, 
         )
     }
     merging?.let { p ->
-        PlacePickerDialog("Same as… (its visits move there, and it'll match from now on)", places.filter { it.id != p.id }, p.lat, p.lon,
-            onPick = { into -> vm.io { vm.repo.mergePlaces(p, into) }; merging = null }, onDismiss = { merging = null })
+        PlacePickerDialog("Same as…", places.filter { it.id != p.id }, p.lat, p.lon,
+            onPick = { into -> mergeInto = p to into; merging = null }, onDismiss = { merging = null })
     }
+    mergeInto?.let { (from, into) -> MergeDialog(vm, from, into) { mergeInto = null } }
     filing?.let { p ->
         CategoryPickerDialog(tree, "Category for ${p.name}", onPick = { vm.io { vm.repo.setPlaceCategory(p, it.id) }; filing = null }, onDismiss = { filing = null })
     }

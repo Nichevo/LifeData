@@ -16,7 +16,7 @@ class InsightsTest {
     @Test
     fun `place stats`() {
         val v = listOf(at(mon, 9) to at(mon, 10), at(mon.plusDays(2), 9) to at(mon.plusDays(2), 12), at(mon.plusDays(7), 17) to at(mon.plusDays(7), 18))
-        val s = PlaceStatsCalc.of(v, zone)!!
+        val s = PlaceStatsCalc.of(v, LocalDays(zone))!!
         assertEquals(5 * 3_600_000L, s.totalMs)
         assertEquals(3, s.visits)
         assertEquals(3 * 3_600_000L, s.longestMs)

@@ -1,9 +1,7 @@
 package app.lifedata.core
 
-import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -25,7 +23,7 @@ class DayGlance(
     private val trips: List<TripInfo>,
     private val placeNames: Map<Long, String>,
     private val tree: CategoryTree,
-    private val zone: ZoneId,
+    private val days: LocalDays,
     private val now: Long,
 ) {
     private val entries = entries.filter { it.endMs > it.startMs }.sortedBy { it.startMs }
@@ -46,9 +44,9 @@ class DayGlance(
     }
     private val hasHome by lazy { this.entries.any { isHome(it) } }
 
-    private fun date(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
-    private fun start(d: LocalDate) = d.atStartOfDay(zone).toInstant().toEpochMilli()
-    private fun at(d: LocalDate, hour: Int) = d.atTime(LocalTime.of(hour, 0)).atZone(zone).toInstant().toEpochMilli()
+    private fun date(ms: Long) = days.date(ms)
+    private fun start(d: LocalDate) = days.startOf(d)
+    private fun at(d: LocalDate, hour: Int) = days.at(d, LocalTime.of(hour, 0))
     private fun clip(s: Long, e: Long, from: Long, to: Long) = (minOf(e, to) - maxOf(s, from)).coerceAtLeast(0)
     private fun root(e: TimeEntry): Long =
         if (e.placeId == null) CategoryTree.TRAVEL_ID else roots.getOrPut(e.categoryId) { tree.rootOf(e.categoryId)?.id ?: CategoryTree.OTHER_ID }
@@ -115,7 +113,7 @@ class DayGlance(
         if (parts.isEmpty() && arrived == null) {
             return if (list.all { isHome(it) }) (if (t > now) "At home so far." else "At home all day.") else null
         }
-        val home = arrived?.let { "Home by ${clock.format(Instant.ofEpochMilli(it).atZone(zone)).lowercase()}." }
+        val home = arrived?.let { "Home by ${clock.format(days.at(it)).lowercase()}." }
         return listOfNotNull(parts.takeIf { it.isNotEmpty() }?.joinToString(", ", postfix = "."), home).joinToString(" ")
     }
 

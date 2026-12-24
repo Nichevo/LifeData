@@ -2,6 +2,7 @@ package app.lifedata.processing
 
 import app.lifedata.data.AppDatabase
 import app.lifedata.data.PointEntity
+import app.lifedata.data.nearPrivatePlaces
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -9,14 +10,16 @@ import java.net.URL
 /**
  * Looks up ground height for a trip's points from Open-Meteo's terrain model (free, no key,
  * 90 m resolution). Much steadier than GPS height, and works for trips recorded before the
- * app saved GPS height. Results are saved so each point is only looked up once.
+ * app saved GPS height. Results are saved so each point is only looked up once. Points in or near a
+ * private place are never sent.
  */
 object Elevation {
     private const val BATCH = 100
 
     /** Fills in [PointEntity.demM] for the given points; returns them updated. Fails quietly offline. */
     suspend fun fill(db: AppDatabase, points: List<PointEntity>, maxLookups: Int = 600): List<PointEntity> {
-        val missing = points.filter { it.demM == null }
+        val near = db.nearPrivatePlaces()
+        val missing = points.filter { it.demM == null && !near(it.lat, it.lon) }
         if (missing.isEmpty()) return points
         // Long trips: look up an even sample and let the chart join the dots.
         val step = maxOf(1, missing.size / maxLookups)

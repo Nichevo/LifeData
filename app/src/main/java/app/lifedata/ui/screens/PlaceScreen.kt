@@ -67,13 +67,14 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea
     var pickingPlaceCat by remember { mutableStateOf(false) }
     var pickingVisit by remember { mutableStateOf<VisitEntity?>(null) }
     var merging by remember { mutableStateOf(false) }
+    var mergeInto by remember { mutableStateOf<app.lifedata.data.PlaceEntity?>(null) }
 
     if (place == null) {
         LaunchedEffect(Unit) { onBack() }
         return
     }
-    val monthStart = java.time.LocalDate.now(vm.zone).withDayOfMonth(1)
-    val thisMonth = visits.filter { it.startMs >= vm.startOf(monthStart) }
+    val days by vm.days.collectAsState()
+    val monthStart = days.startOf(java.time.LocalDate.now(vm.zone).withDayOfMonth(1))
     val catPath = place.categoryId?.let { tree.path(it).joinToString(" › ") { n -> n.name } } ?: "Not set"
     val dayFmt = DateTimeFormatter.ofPattern("EEE d MMM")
 
@@ -111,14 +112,14 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Stat("${thisMonth.size}", "visits this month", Modifier.weight(1f))
-                Stat(Fmt.duration(thisMonth.sumOf { it.endMs - it.startMs }), "total this month", Modifier.weight(1f))
+                Stat("${visits.count { it.startMs >= monthStart }}", "visits this month", Modifier.weight(1f))
+                Stat(Fmt.duration(visits.sumOf { (it.endMs - maxOf(it.startMs, monthStart)).coerceAtLeast(0) }), "total this month", Modifier.weight(1f))
                 Stat("${visits.size}", "visits ever", Modifier.weight(1f))
             }
             PlaceHistory(vm, place, place.categoryId?.let { tree.byId[it]?.colorArgb } ?: 0xFF9AA0A6)
-            app.lifedata.core.PlaceStatsCalc.of(visits.map { it.startMs to it.endMs }, vm.zone)?.let { st ->
+            app.lifedata.core.PlaceStatsCalc.of(visits.map { it.startMs to it.endMs }, days)?.let { st ->
                 val longDay = DateTimeFormatter.ofPattern("d MMM yyyy")
-                fun day(ms: Long) = longDay.format(Instant.ofEpochMilli(ms).atZone(vm.zone))
+                fun day(ms: Long) = longDay.format(days.at(ms))
                 SectionLabel("All time")
                 Card {
                     TotalRow(Fmt.color(0xFF3B6FD8), "Total time", Fmt.duration(st.totalMs))
@@ -166,9 +167,7 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea
             text = {
                 LazyColumn {
                     items(nearby) { other ->
-                        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable {
-                            vm.io { vm.repo.mergePlaces(place, other) }; merging = false; onBack()
-                        }, verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { mergeInto = other; merging = false }, verticalAlignment = Alignment.CenterVertically) {
                             Text(other.name, Modifier.weight(1f))
                             Text(Fmt.distance(Geo.distanceM(other.lat, other.lon, place.lat, place.lon)), color = Quiet, fontSize = 12.sp)
                         }
@@ -179,6 +178,8 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea
             dismissButton = { TextButton(onClick = { merging = false }) { Text("Cancel") } },
         )
     }
+    // Once merged this place is gone, which closes the screen.
+    mergeInto?.let { MergeDialog(vm, place, it) { mergeInto = null } }
 }
 
 /** Time or visits here, month by month. */
@@ -194,7 +195,7 @@ private fun PlaceHistory(vm: MainViewModel, place: app.lifedata.data.PlaceEntity
     val names = rollups.names(Period.MONTH, date, today)
     Card(Modifier.padding(top = 12.dp)) {
         Column(Modifier.padding(14.dp)) {
-            HistoryChart(if (byVisits) "Visits per month" else "Time per month", bars, date, today, Period.MONTH, rollups, Fmt.color(colorArgb), byVisits) { day = it.toEpochDay() }
+            HistoryChart(if (byVisits) "Visits per month" else "Time per month", bars, date, today, Period.MONTH, rollups, Fmt.color(colorArgb), entries.minOfOrNull { it.startMs }, byVisits) { day = it.toEpochDay() }
             bars.firstOrNull { date >= it.range.start && date < it.range.endExclusive }?.let {
                 Text("${if (names.isCurrent) names.ago else names.title}: ${it.visits} ${if (it.visits == 1) "visit" else "visits"}, ${Fmt.duration(it.ms)}", Modifier.padding(vertical = 8.dp), color = Ink, fontSize = 14.sp)
             }

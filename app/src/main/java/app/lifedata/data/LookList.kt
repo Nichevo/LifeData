@@ -20,8 +20,7 @@ data class LookList(val unnamed: List<PlaceToCheck>, val other: List<PlaceToChec
         private val ADDRESS = Regex("""\d+[A-Za-z]?([-/]\d+[A-Za-z]?)? \D.*""")
         private fun unnamed(name: String) = name.startsWith("Place near ") || ADDRESS.matches(name)
 
-        /** [named] are the ids of places whose name you've said is fine. */
-        fun of(places: List<PlaceEntity>, entries: List<TimeEntry>, trips: List<TripEntity>, named: Set<Long>, tree: CategoryTree, nowMs: Long): LookList {
+        fun of(places: List<PlaceEntity>, entries: List<TimeEntry>, trips: List<TripEntity>, tree: CategoryTree, nowMs: Long): LookList {
             val visits = entries.filter { it.placeId != null }.groupBy { it.placeId!! }
             // The categories you use most, to suggest where nothing better is known.
             val usual = entries.asSequence().filter { it.placeId != null }
@@ -37,7 +36,7 @@ data class LookList(val unnamed: List<PlaceToCheck>, val other: List<PlaceToChec
                 return PlaceToCheck(p, v.size, ms, v.maxOf { it.endMs }, likely)
             }
             val checked = places.mapNotNull(::check).sortedByDescending { it.ms }
-            val nameless = checked.filter { unnamed(it.place.name) && it.place.id !in named }
+            val nameless = checked.filter { unnamed(it.place.name) && !it.place.nameOk }
             val ids = nameless.mapTo(HashSet()) { it.place.id }
             return LookList(
                 unnamed = nameless,

@@ -140,7 +140,7 @@ class CorrectionsTest {
 
     @Test fun `drill totals count every minute once`() {
         val tree = CategoryTree(CategoryTree.DEFAULTS)
-        val r = Rollups(tree, nz)
+        val r = Rollups(tree, LocalDays(nz))
         fun e(from: Int, to: Int, cat: Long, place: Long?) = TimeEntry(at(monday, from, 0), at(monday, to, 0), cat, place)
         // One shop, once filed under Shopping itself and once under its Supermarkets group.
         val entries = listOf(e(10, 11, 8, 50), e(14, 15, 5, 50), e(8, 9, CategoryTree.TRAVEL_ID, null))

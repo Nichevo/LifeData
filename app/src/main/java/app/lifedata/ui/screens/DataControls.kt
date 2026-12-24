@@ -15,6 +15,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -30,7 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.lifedata.data.copyBytes
+import app.lifedata.data.copyTo
 import app.lifedata.sync.DropboxSync
 import app.lifedata.ui.Card
 import app.lifedata.ui.Ink
@@ -61,9 +62,9 @@ fun DataControls(vm: MainViewModel) {
     val fullCopy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/x-sqlite3")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         vm.io {
-            val bytes = vm.repo.db.copyBytes(context)
-            context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-            message = "Saved a full copy (${bytes.size / 1024} KB)."
+            message = "Saving a full copy…"
+            message = runCatching { context.openToWrite(uri).use { vm.repo.db.copyTo(context, it) } }
+                .fold({ "Saved a full copy (${it / 1024} KB)." }, { "Couldn't save a copy: ${it.message ?: "that file can't be written to"}" })
         }
     }
 
@@ -90,7 +91,9 @@ fun DataControls(vm: MainViewModel) {
 
     if (pickingDay) {
         val todayUtc = LocalDate.now().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        val state = rememberDatePickerState(initialSelectedDateMillis = todayUtc)
+        val state = rememberDatePickerState(initialSelectedDateMillis = todayUtc, selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= todayUtc
+        })
         DatePickerDialog(
             onDismissRequest = { pickingDay = false },
             confirmButton = { TextButton(onClick = {
@@ -106,8 +109,10 @@ fun DataControls(vm: MainViewModel) {
             title = { Text("Delete ${d.format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy"))}?") },
             text = { Text("All visits, trips and GPS points from that day are removed from this phone. This can't be undone (unless you restore a backup).") },
             confirmButton = { TextButton(onClick = {
-                vm.io { vm.repo.deleteDay(vm.startOf(d), vm.startOf(d.plusDays(1))); app.lifedata.processing.Weather.forget(context) }
-                message = "Deleted ${d.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}."
+                vm.io {
+                    vm.repo.deleteDay(vm.startOf(d), vm.startOf(d.plusDays(1))); app.lifedata.processing.Weather.forget(context)
+                    message = "Deleted ${d.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}."
+                }
                 confirmDay = null
             }) { Text("Delete", color = Color(0xFFB3261E)) } },
             dismissButton = { TextButton(onClick = { confirmDay = null }) { Text("Cancel") } },
@@ -125,8 +130,10 @@ fun DataControls(vm: MainViewModel) {
                 }
             },
             confirmButton = { TextButton(enabled = typed.trim() == "DELETE", onClick = {
-                vm.io { vm.repo.deleteEverything(); DropboxSync(context).dataDeleted(); app.lifedata.processing.Weather.forget(context) }
-                message = "All data deleted."
+                vm.io {
+                    vm.repo.deleteEverything(); DropboxSync(context).dataDeleted(); app.lifedata.processing.Weather.forget(context)
+                    message = "All data deleted."
+                }
                 wipe = false
             }) { Text("Delete everything", color = Color(0xFFB3261E)) } },
             dismissButton = { TextButton(onClick = { wipe = false }) { Text("Cancel") } },

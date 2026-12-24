@@ -1,7 +1,6 @@
 package app.lifedata.widget
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -59,11 +58,7 @@ private fun c(argb: Long) = ColorProvider(Color(argb.toInt()))
 private val Up = ColorProvider(Color(0xFF1E7B44))
 private val Down = ColorProvider(Color(0xFFB3261E))
 
-private fun open(context: Context, screen: String, action: String? = null) = actionStartActivity(
-    Intent(context, MainActivity::class.java)
-        .putExtra("open", screen).apply { action?.let { putExtra("visitAction", it) } }
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-)
+private fun open(context: Context, screen: String, action: String? = null) = actionStartActivity(MainActivity.intent(context, screen, action))
 
 @Composable
 private fun Panel(context: Context, screen: String, content: @Composable () -> Unit) {
@@ -233,16 +228,19 @@ class WeekWidget : LifeWidget(DpSize(250.dp, 180.dp)) {
             Spacer(GlanceModifier.height(6.dp))
             val max = (s.week.maxOfOrNull { it.ms } ?: 1L).coerceAtLeast(1L)
             s.week.take(5).forEach { w ->
-                Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(w.name, GlanceModifier.defaultWeight(), style = TextStyle(color = Ink, fontSize = 12.5.sp), maxLines = 1)
-                    Text(Fmt.duration(w.ms), style = TextStyle(color = Ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold))
-                    Text(
-                        if (abs(w.deltaMs) < 60_000) "  same" else (if (w.deltaMs > 0) "  +" else "  −") + Fmt.duration(w.deltaMs),
-                        style = TextStyle(color = if (w.deltaMs >= 0) Up else Down, fontSize = 11.5.sp),
-                    )
+                // Each in its own column: a widget shows only the first 10 things in one.
+                Column(GlanceModifier.fillMaxWidth()) {
+                    Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(w.name, GlanceModifier.defaultWeight(), style = TextStyle(color = Ink, fontSize = 12.5.sp), maxLines = 1)
+                        Text(Fmt.duration(w.ms), style = TextStyle(color = Ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold))
+                        Text(
+                            if (abs(w.deltaMs) < 60_000) "  same" else (if (w.deltaMs > 0) "  +" else "  −") + Fmt.duration(w.deltaMs),
+                            style = TextStyle(color = if (w.deltaMs >= 0) Up else Down, fontSize = 11.5.sp),
+                        )
+                    }
+                    LinearProgressIndicator(w.ms.toFloat() / max, GlanceModifier.fillMaxWidth().height(6.dp), color = c(w.color), backgroundColor = Track)
+                    Spacer(GlanceModifier.height(4.dp))
                 }
-                LinearProgressIndicator(w.ms.toFloat() / max, GlanceModifier.fillMaxWidth().height(6.dp), color = c(w.color), backgroundColor = Track)
-                Spacer(GlanceModifier.height(4.dp))
             }
         }
     }

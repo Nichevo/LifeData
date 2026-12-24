@@ -42,7 +42,7 @@ class IdeasTest {
     // ---- History --------------------------------------------------------------------------------
 
     @Test fun `history bars end at the period being looked at`() {
-        val r = Rollups(CategoryTree(CategoryTree.DEFAULTS), zone)
+        val r = Rollups(CategoryTree(CategoryTree.DEFAULTS), LocalDays(zone))
         val shop = listOf(LocalDate.of(2026, 10, 5), LocalDate.of(2026, 11, 3), LocalDate.of(2026, 11, 20), monday).map { TimeEntry(at(it, 10), at(it, 11), 5, 50) }
         val bars = r.bars(shop, LocalDate.of(2026, 11, 30), Period.MONTH, 3)
         assertEquals(listOf(9, 10, 11), bars.map { it.range.start.monthValue })
@@ -51,13 +51,13 @@ class IdeasTest {
     }
 
     @Test fun `stepping goes by whole periods`() {
-        val r = Rollups(CategoryTree(CategoryTree.DEFAULTS), zone)
+        val r = Rollups(CategoryTree(CategoryTree.DEFAULTS), LocalDays(zone))
         assertEquals(LocalDate.of(2026, 11, 1), r.step(LocalDate.of(2026, 12, 31), Period.MONTH, -1))
         assertEquals(monday.minusWeeks(2), r.step(monday.plusDays(3), Period.WEEK, -2))
         assertEquals(LocalDate.of(2025, 1, 1), r.step(monday, Period.YEAR, -1))
     }
 
-    private fun names(p: Period, d: LocalDate, today: LocalDate) = Rollups(CategoryTree(CategoryTree.DEFAULTS), zone).let { PeriodNames(p, it.rangeContaining(d, p), it.rangeContaining(today, p)) }
+    private fun names(p: Period, d: LocalDate, today: LocalDate) = Rollups(CategoryTree(CategoryTree.DEFAULTS), LocalDays(zone)).let { PeriodNames(p, it.rangeContaining(d, p), it.rangeContaining(today, p)) }
 
     @Test fun `periods are named as you'd say them`() {
         val today = LocalDate.of(2026, 12, 22)
@@ -71,7 +71,7 @@ class IdeasTest {
     }
 
     @Test fun `a finished month is compared with all of the one before`() {
-        val r = Rollups(CategoryTree(CategoryTree.DEFAULTS), zone)
+        val r = Rollups(CategoryTree(CategoryTree.DEFAULTS), LocalDays(zone))
         val e = listOf(TimeEntry(at(LocalDate.of(2026, 10, 31), 10), at(LocalDate.of(2026, 10, 31), 12), 5, 50))
         val t = r.totals(e, LocalDate.of(2026, 11, 5), Period.MONTH, upToMs = at(12)).first { it.category.id == 5L }
         assertEquals(2 * hour, t.previousMs)
@@ -93,7 +93,7 @@ class IdeasTest {
 
     @Test fun `repeated trips become a route with usual, best and worst times`() {
         val (v, t) = commutes(listOf(16, 15, 34, 13, 17, 16, 18))
-        val r = Routes.of(v, t, 0, zone).single()
+        val r = Routes.of(v, t, 0, LocalDays(zone)).single()
         assertEquals(1L to 2L, r.fromId to r.toId)
         assertEquals(listOf(16 * min, 13 * min, 34 * min), listOf(r.usualMs, r.bestMs, r.worstMs))
         assertEquals(TravelMode.DRIVING, r.mode)
@@ -103,10 +103,10 @@ class IdeasTest {
 
     @Test fun `a few trips, loops and trips to nowhere aren't routes`() {
         val (v, t) = commutes(listOf(16, 15, 14))
-        assertEquals(emptyList(), Routes.of(v, t, 0, zone))
+        assertEquals(emptyList(), Routes.of(v, t, 0, LocalDays(zone)))
         val loop = (0..5).flatMap { listOf(TimeEntry(at(monday.plusDays(it.toLong()), 0), at(monday.plusDays(it.toLong()), 8), 1, 1), TimeEntry(at(monday.plusDays(it.toLong()), 9), at(monday.plusDays(it.toLong()), 20), 1, 1)) }
-        assertEquals(emptyList(), Routes.of(loop, (0..5).map { TripInfo(at(monday.plusDays(it.toLong()), 8), at(monday.plusDays(it.toLong()), 9), 4_000.0, TravelMode.WALKING) }, 0, zone))
-        assertEquals(emptyList(), Routes.of(emptyList(), commutes(List(6) { 15 }).second, 0, zone))
+        assertEquals(emptyList(), Routes.of(loop, (0..5).map { TripInfo(at(monday.plusDays(it.toLong()), 8), at(monday.plusDays(it.toLong()), 9), 4_000.0, TravelMode.WALKING) }, 0, LocalDays(zone)))
+        assertEquals(emptyList(), Routes.of(emptyList(), commutes(List(6) { 15 }).second, 0, LocalDays(zone)))
     }
 
     // ---- Needs a look ---------------------------------------------------------------------------
@@ -144,5 +144,19 @@ class IdeasTest {
         val row = ExportRow("visit", 0, hour, "Cafe", "Other", null, null, null, null, note = "Said \"hi\", then\nleft")
         assertTrue(Exporters.csv(listOf(row)).trimEnd().endsWith("\"Said \"\"hi\"\", then\nleft\""))
         assertTrue(Exporters.csv(listOf(row)).lineSequence().first().endsWith(",note"))
+    }
+
+    // ---- Weekly summary -------------------------------------------------------------------------
+
+    @Test fun `the weekly summary comes on Sunday evening, or as soon after as it can`() {
+        val sunday = monday.plusDays(6)
+        fun due(d: LocalDate, h: Int, sent: LocalDate? = monday.minusWeeks(1)) = WeeklySummary.due(d.atTime(h, 0), sent?.toString())
+        assertNull(due(sunday, 17))
+        assertEquals(monday, due(sunday, 18))
+        assertEquals(monday, due(sunday.plusDays(1), 7)) // the phone was off all evening
+        assertEquals(monday, due(sunday.plusDays(2), 23))
+        assertNull(due(sunday.plusDays(3), 9))
+        assertNull(due(sunday, 19, sent = monday)); assertNull(due(sunday.plusDays(1), 7, sent = monday))
+        assertEquals(monday, due(sunday, 18, sent = null))
     }
 }

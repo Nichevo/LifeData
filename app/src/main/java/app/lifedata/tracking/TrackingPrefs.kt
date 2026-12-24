@@ -20,6 +20,14 @@ class TrackingPrefs(context: Context) {
         get() = p.getLong("lastSeen", 0)
         set(v) = p.edit().putLong("lastSeen", v).apply()
 
+    /** Since when Location has been switched off on the phone while recording, or 0. */
+    var locationOffMs: Long
+        get() = p.getLong("locationOff", 0)
+        set(v) = p.edit().putLong("locationOff", v).apply()
+
+    /** Whether recording has ever been switched on. Until then the app opens on the setup guide. */
+    val everStarted: Boolean get() = p.contains("enabled")
+
     /** The last fix the "Recording has stopped" alert was about, so each stop is only reported once. */
     var alertedForMs: Long
         get() = p.getLong("alertedFor", 0)

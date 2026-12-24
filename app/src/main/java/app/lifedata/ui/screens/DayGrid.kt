@@ -96,8 +96,9 @@ fun DayGridCard(vm: MainViewModel, anchor: LocalDate, onAnchor: (LocalDate) -> U
     val today = LocalDate.now(vm.zone)
     var zoom by rememberSaveable { mutableStateOf(Zoom.YEAR) }
     var selected by remember { mutableStateOf<LocalDate?>(null) }
-    val glance = remember(entries, trips, places, tree) {
-        DayGlance(entries, trips, places.associate { it.id to it.name }, tree, vm.zone, System.currentTimeMillis())
+    val days by vm.days.collectAsState()
+    val glance = remember(entries, trips, places, tree, days) {
+        DayGlance(entries, trips, places.associate { it.id to it.name }, tree, days, System.currentTimeMillis())
     }
     val from = when (zoom) { Zoom.WEEK -> monday(anchor); Zoom.MONTH -> anchor.withDayOfMonth(1); Zoom.YEAR -> anchor.withDayOfYear(1) }
     val to = when (zoom) { Zoom.WEEK -> from.plusWeeks(1); Zoom.MONTH -> from.plusMonths(1); Zoom.YEAR -> from.plusYears(1) }
