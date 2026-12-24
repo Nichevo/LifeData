@@ -148,7 +148,12 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
                 androidx.compose.material3.OutlinedButton(
                     onClick = { trip?.let { t -> vm.io { vm.repo.joinTrips(t, nt) }; joinMsg = "Joined. The stop is now a pause in this trip." } },
                     enabled = trip != null, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                ) { Text("Join with the next trip (${modeName(modeOf(nt.mode)).lowercase()}, after a ${Fmt.duration(gap)} stop)") }
+                ) { Text("Join with the next trip (${modeName(modeOf(nt.mode)).lowercase()}, ${if (gap < 60_000L) "straight after" else "after a ${Fmt.duration(gap)} stop"})") }
+            }
+            nextTrip?.let { nt ->
+                val between = app.lifedata.core.Span(endMs, nt.startMs)
+                val split by remember(between) { vm.splitAt(between) }.collectAsState(initial = false)
+                if (split) TextButton(onClick = { vm.io { vm.repo.markJourney(between, true) } }) { Text("Split from the ${modeName(modeOf(nt.mode)).lowercase()} after it. Make them one journey again") }
             }
             joinMsg?.let { Text(it, color = Quiet, fontSize = 12.sp) }
             // What you'd written at the stops this trip was joined across.

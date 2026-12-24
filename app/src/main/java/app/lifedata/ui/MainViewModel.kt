@@ -6,12 +6,20 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.lifedata.LifeDataApp
 import app.lifedata.core.CategoryTree
+import app.lifedata.core.Journey
+import app.lifedata.core.Journeys
 import app.lifedata.core.LocalDays
 import app.lifedata.core.Rollups
+import app.lifedata.core.Span
 import app.lifedata.core.TimeEntry
+import app.lifedata.core.TripAway
+import app.lifedata.core.TripsAway
+import app.lifedata.data.AwayEditEntity
+import app.lifedata.data.Derived
 import app.lifedata.data.Gap
 import app.lifedata.data.LookList
 import app.lifedata.data.PlaceEntity
+import app.lifedata.data.Repository
 import app.lifedata.data.TimeSpent
 import app.lifedata.data.TripEntity
 import app.lifedata.data.VisitEntity
@@ -28,6 +36,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.delay
 import app.lifedata.tracking.TrackingPrefs
@@ -37,6 +46,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
+
+/** Long enough for flights with a night between them. */
+private const val LONG_JOURNEY_MS = 2 * 86_400_000L
 
 data class DayRecord(val visits: List<VisitEntity>, val trips: List<TripEntity>, val points: List<app.lifedata.data.PointEntity>)
 
@@ -128,6 +140,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         combine(app.db.visits().between(from, to), app.db.trips().between(from, to), app.db.visits().lastEnd(), clock) { _, _, _, now -> now }
             .mapLatest { repo.gaps(from, to, recordingStopped(it), it) }
     }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val journeyMarks = app.db.journeyMarks().all().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Trips from [from] to [to], joined into journeys where you only changed how you were travelling. */
+    private fun journeysBetween(from: Long, to: Long): Flow<List<Journey>> =
+        combine(app.db.visits().between(from, to), app.db.trips().between(from, to), repo.places, journeyMarks) { v, t, p, m -> Derived.journeys(v, t, p, m) }
+            .distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    /** The journeys of the day shown. A journey can begin the day before or end the day after. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val dayJourneys: StateFlow<List<Journey>> = shown.flatMapLatest { (from, to) ->
+        journeysBetween(from - LONG_JOURNEY_MS, to + LONG_JOURNEY_MS).map { list -> list.filter { it.span.endMs > from && it.span.startMs < to } }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** The journey that began with the trip starting at [startMs]. */
+    fun journeyFrom(startMs: Long): Flow<Journey?> = journeysBetween(startMs - 86_400_000L, startMs + LONG_JOURNEY_MS)
+        .map { list -> list.firstOrNull { startMs in it.span.startMs until it.span.endMs } }
+
+    /** Every journey, for regular routes and the commute. */
+    val journeys: StateFlow<List<Journey>?> = combine(app.db.visits().all(), app.db.trips().all(), repo.places, journeyMarks) { v, t, p, m -> Derived.journeys(v, t, p, m) }
+        .distinctUntilChanged().flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Whether you split two trips apart that end and begin around [between]. */
+    fun splitAt(between: Span): Flow<Boolean> = journeyMarks.map { m -> m.any { !it.together && Journeys.about(Span(it.startMs, it.endMs), between) } }
+
+    // ---- Trips away -----------------------------------------------------------------------------
+
+    /** What was found, with your changes to it. [km] is how far from home a night has to be to count. */
+    class Away(val finder: TripsAway, val trips: List<TripAway>, val hidden: List<AwayEditEntity>, val km: Int)
+
+    private val awayPrefs = app.getSharedPreferences("away", android.content.Context.MODE_PRIVATE)
+    private val awayKm = MutableStateFlow(awayPrefs.getInt("km", TripsAway.DEFAULT_KM))
+    fun setAwayKm(km: Int) { awayPrefs.edit().putInt("km", km).apply(); awayKm.value = km }
+
+    val away: StateFlow<Away?> = combine(repo.timeEntries, repo.places, tree, days, awayKm) { e, p, t, d, km ->
+        TripsAway(e, Derived.awayPlaces(p, t), d, System.currentTimeMillis(), km * 1000.0) to km
+    }.combine(app.db.awayEdits().all()) { (finder, km), edits ->
+        Away(finder, finder.trips(edits.map { with(Derived) { it.toCore() } }), edits.filter { it.hidden }, km)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** The last four weeks of recording, worked out afresh each time it's asked for. */
+    suspend fun health(): Repository.Health? = withContext(Dispatchers.IO) {
+        val p = TrackingPrefs(app)
+        repo.health(days.value, recordingStopped(System.currentTimeMillis()), p.gpsOnMs.takeIf { it > 0 && TrackingService.running })
+    }
 
     val notes: StateFlow<List<VisitEntity>> = app.db.visits().withNotes().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 

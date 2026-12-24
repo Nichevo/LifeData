@@ -91,9 +91,13 @@ class IdeasTest {
         return visits to trips
     }
 
+    private fun routes(v: List<TimeEntry>, t: List<TripInfo>) = Routes.of(
+        Journeys.of(v.mapIndexed { i, e -> JourneyStay(i + 1L, Span(e.startMs, e.endMs), e.placeId!!, couldBeWait = false) }, t.map { JourneyLeg(Span(it.startMs, it.endMs), it.mode, it.distanceM) }),
+        0, LocalDays(zone))
+
     @Test fun `repeated trips become a route with usual, best and worst times`() {
         val (v, t) = commutes(listOf(16, 15, 34, 13, 17, 16, 18))
-        val r = Routes.of(v, t, 0, LocalDays(zone)).single()
+        val r = routes(v, t).single()
         assertEquals(1L to 2L, r.fromId to r.toId)
         assertEquals(listOf(16 * min, 13 * min, 34 * min), listOf(r.usualMs, r.bestMs, r.worstMs))
         assertEquals(TravelMode.DRIVING, r.mode)
@@ -103,10 +107,10 @@ class IdeasTest {
 
     @Test fun `a few trips, loops and trips to nowhere aren't routes`() {
         val (v, t) = commutes(listOf(16, 15, 14))
-        assertEquals(emptyList(), Routes.of(v, t, 0, LocalDays(zone)))
+        assertEquals(emptyList(), routes(v, t))
         val loop = (0..5).flatMap { listOf(TimeEntry(at(monday.plusDays(it.toLong()), 0), at(monday.plusDays(it.toLong()), 8), 1, 1), TimeEntry(at(monday.plusDays(it.toLong()), 9), at(monday.plusDays(it.toLong()), 20), 1, 1)) }
-        assertEquals(emptyList(), Routes.of(loop, (0..5).map { TripInfo(at(monday.plusDays(it.toLong()), 8), at(monday.plusDays(it.toLong()), 9), 4_000.0, TravelMode.WALKING) }, 0, LocalDays(zone)))
-        assertEquals(emptyList(), Routes.of(emptyList(), commutes(List(6) { 15 }).second, 0, LocalDays(zone)))
+        assertEquals(emptyList(), routes(loop, (0..5).map { TripInfo(at(monday.plusDays(it.toLong()), 8), at(monday.plusDays(it.toLong()), 9), 4_000.0, TravelMode.WALKING) }))
+        assertEquals(emptyList(), routes(emptyList(), commutes(List(6) { 15 }).second))
     }
 
     // ---- Needs a look ---------------------------------------------------------------------------

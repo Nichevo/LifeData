@@ -79,16 +79,17 @@ private fun t(lt: LocalTime?) = lt?.format(timeFmt)?.lowercase() ?: "–"
 
 @Composable
 fun InsightsScreen(
-    vm: MainViewModel, onOpenDay: (day: LocalDate, timeline: Boolean) -> Unit, onNeedsALook: () -> Unit, onRoute: (from: Long, to: Long) -> Unit,
+    vm: MainViewModel, onOpenDay: (day: LocalDate, timeline: Boolean) -> Unit, onNeedsALook: () -> Unit, onRoute: (from: Long, to: Long) -> Unit, onAway: (moment: Long) -> Unit,
 ) {
     val entries by vm.entries.collectAsState()
     val places by vm.places.collectAsState()
     val tree by vm.tree.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val days by vm.days.collectAsState()
-    val engine by produceState<InsightEngine?>(null, entries, places, tree, days) {
+    val journeys by vm.journeys.collectAsState()
+    val engine by produceState<InsightEngine?>(null, entries, places, tree, days, journeys) {
         value = withContext(Dispatchers.Default) {
-            InsightEngine(entries, places.associate { it.id to it.name }, places.associate { it.id to it.city }, tree, days, System.currentTimeMillis())
+            InsightEngine(entries, places.associate { it.id to it.name }, places.associate { it.id to it.city }, tree, days, System.currentTimeMillis(), journeys = journeys?.map { it.span })
         }
     }
 
@@ -109,9 +110,9 @@ fun InsightsScreen(
         if (e == null) Text("Working it out…", Modifier.padding(vertical = 20.dp), color = Quiet)
         else when (tab) {
             0 -> Feed(vm, e)
-            1 -> RoutineView(vm, e, entries, onRoute)
+            1 -> RoutineView(vm, e, onRoute)
             2 -> HeatView(vm, entries, places)
-            3 -> YearView(vm, e, onOpenDay)
+            3 -> YearView(vm, e, onOpenDay, onAway)
             else -> AskView(e)
         }
         Spacer(Modifier.height(28.dp))
@@ -224,7 +225,7 @@ private fun RecordLines(r: Records) {
 // ---- Routine -------------------------------------------------------------------------------
 
 @Composable
-private fun RoutineView(vm: MainViewModel, e: InsightEngine, entries: List<app.lifedata.core.TimeEntry>, onRoute: (Long, Long) -> Unit) {
+private fun RoutineView(vm: MainViewModel, e: InsightEngine, onRoute: (Long, Long) -> Unit) {
     val tree by vm.tree.collectAsState()
     val r by produceState<Routine?>(null, e) { value = withContext(Dispatchers.Default) { e.routine() } }
     val routine = r ?: return Text("Working it out…", Modifier.padding(vertical = 20.dp), color = Quiet)
@@ -269,7 +270,7 @@ private fun RoutineView(vm: MainViewModel, e: InsightEngine, entries: List<app.l
             c.earlySavesMs?.let { Line("Leaving 10+ min earlier saves", "about ${Fmt.duration(it)}", Up) }
         }
     }
-    RegularRoutes(vm, entries, onRoute)
+    RegularRoutes(vm, onRoute)
     SectionLabel("Weekdays vs weekends")
     Card {
         Line("Time out of home, weekday", Fmt.duration(routine.split.weekdayAwayMs))
@@ -344,7 +345,7 @@ private fun HeatView(vm: MainViewModel, entries: List<app.lifedata.core.TimeEntr
 private fun yearAnchor(year: Int, today: LocalDate) = if (year == today.year) today else LocalDate.of(year, 12, 31)
 
 @Composable
-private fun YearView(vm: MainViewModel, e: InsightEngine, onOpenDay: (LocalDate, Boolean) -> Unit) {
+private fun YearView(vm: MainViewModel, e: InsightEngine, onOpenDay: (LocalDate, Boolean) -> Unit, onAway: (Long) -> Unit) {
     val today = LocalDate.now(vm.zone)
     val thisYear = today.year
     val years = e.visits.map { vm.days.value.date(it.startMs).year }.distinct().sortedDescending().ifEmpty { listOf(thisYear) }
@@ -358,6 +359,7 @@ private fun YearView(vm: MainViewModel, e: InsightEngine, onOpenDay: (LocalDate,
     }
     Spacer(Modifier.height(10.dp))
     DayGridCard(vm, anchor, { anchor = it }, onOpenDay)
+    AwaySection(vm, year, onAway)
     val r = y ?: return Text("Working it out…", Modifier.padding(vertical = 20.dp), color = Quiet)
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Stat("${r.places}", "places", Modifier.weight(1f)); Stat("${r.newPlaces}", "new this year", Modifier.weight(1f)); Stat("${r.towns}", "towns", Modifier.weight(1f))

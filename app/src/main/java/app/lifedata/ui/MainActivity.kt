@@ -159,7 +159,7 @@ class MainActivity : FragmentActivity() {
                         if (route != "setup") NavigationBar(containerColor = androidx.compose.ui.graphics.Color.White) {
                             tabs.forEach { (r, label, icon) ->
                                 NavigationBarItem(
-                                    selected = route.startsWith(r) || (r == "trends" && (route.startsWith("drill") || route == "places")) || (r == "timeline" && route.startsWith("place")),
+                                    selected = route.startsWith(r) || (r == "trends" && (route.startsWith("drill") || route == "places")) || (r == "timeline" && (route.startsWith("place") || route.startsWith("journey"))),
                                     onClick = { nav.navigate(r) { popUpTo("today"); launchSingleTop = true } },
                                     icon = { Icon(icon, contentDescription = null) },
                                     label = { Text(label) },
@@ -171,7 +171,10 @@ class MainActivity : FragmentActivity() {
                     NavHost(nav, startDestination = start, modifier = Modifier.padding(pad)) {
                         composable("setup") { SetupScreen(onDone = { nav.navigate("today") { popUpTo("setup") { inclusive = true } } }) }
                         composable("today") { TodayScreen(vm, onCategory = { id -> nav.navigate("drill/DAY/${vm.day.value.toEpochDay()}/$id") }, onPlace = { nav.navigate("place/$it") }) }
-                        composable("timeline") { TimelineScreen(vm, onPlace = { nav.navigate("place/$it") }, onTrip = { s, e -> nav.navigate("trip/$s/$e") }) }
+                        composable("timeline") { TimelineScreen(vm, onPlace = { nav.navigate("place/$it") }, onTrip = { s, e -> nav.navigate("trip/$s/$e") }, onJourney = { nav.navigate("journey/$it") }) }
+                        composable("journey/{start}", arguments = listOf(navArgument("start") { type = NavType.LongType })) { e ->
+                            app.lifedata.ui.screens.JourneyScreen(vm, e.arguments!!.getLong("start"), onTrip = { s, t -> nav.navigate("trip/$s/$t") }, onBack = { nav.popBackStack() })
+                        }
                         composable(
                             "trip/{start}/{end}",
                             arguments = listOf(navArgument("start") { type = NavType.LongType }, navArgument("end") { type = NavType.LongType }),
@@ -186,7 +189,13 @@ class MainActivity : FragmentActivity() {
                         composable("insights") { app.lifedata.ui.screens.InsightsScreen(vm, onOpenDay = { d, timeline ->
                             vm.day.value = d
                             nav.navigate(if (timeline) "timeline" else "today") { popUpTo("today"); launchSingleTop = true }
-                        }, onNeedsALook = { nav.navigate("insights/look") }, onRoute = { f, t -> nav.navigate("insights/route/$f/$t") }) }
+                        }, onNeedsALook = { nav.navigate("insights/look") }, onRoute = { f, t -> nav.navigate("insights/route/$f/$t") }, onAway = { nav.navigate("insights/away/$it") }) }
+                        composable("insights/away/{moment}", arguments = listOf(navArgument("moment") { type = NavType.LongType })) { e ->
+                            app.lifedata.ui.screens.AwayScreen(vm, e.arguments!!.getLong("moment"), onDay = { d ->
+                                vm.day.value = d
+                                nav.navigate("today") { popUpTo("today"); launchSingleTop = true }
+                            }, onBack = { nav.popBackStack() })
+                        }
                         composable("insights/look") {
                             app.lifedata.ui.screens.NeedsALookScreen(vm, onPlace = { nav.navigate("place/$it") }, onTrip = { s, e -> nav.navigate("trip/$s/$e") }, onBack = { nav.popBackStack() })
                         }
@@ -195,9 +204,15 @@ class MainActivity : FragmentActivity() {
                             arguments = listOf(navArgument("from") { type = NavType.LongType }, navArgument("to") { type = NavType.LongType }),
                         ) { e ->
                             app.lifedata.ui.screens.RouteScreen(vm, e.arguments!!.getLong("from"), e.arguments!!.getLong("to"),
-                                onTrip = { s, t -> nav.navigate("trip/$s/$t") }, onBack = { nav.popBackStack() })
+                                onTrip = { s, t -> nav.navigate("trip/$s/$t") }, onJourney = { nav.navigate("journey/$it") }, onBack = { nav.popBackStack() })
                         }
-                        composable("data") { DataScreen(vm, onSetup = { nav.navigate("setup") }) }
+                        composable("data") { DataScreen(vm, onSetup = { nav.navigate("setup") }, onHealth = { nav.navigate("data/health") }) }
+                        composable("data/health") {
+                            app.lifedata.ui.screens.HealthScreen(vm, onDay = { d ->
+                                vm.day.value = d
+                                nav.navigate("timeline") { popUpTo("today"); launchSingleTop = true }
+                            }, onBack = { nav.popBackStack() })
+                        }
                         composable(
                             "drill/{period}/{day}/{cat}",
                             arguments = listOf(

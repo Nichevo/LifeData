@@ -10,6 +10,7 @@ object Upgrades {
 
     suspend fun run(context: Context, repo: Repository) {
         once(context, "overlaps") { repo.mendOverlaps() }
+        once(context, "legs") { repo.cutIntoLegs() }
         once(context, "names") {
             // Names you'd said were fine used to be kept outside the database, so backups missed them.
             val old = context.getSharedPreferences("needsALook", Context.MODE_PRIVATE)

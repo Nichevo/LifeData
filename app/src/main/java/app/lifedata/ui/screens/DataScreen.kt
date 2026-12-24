@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,7 +45,7 @@ import java.io.IOException
 import java.io.OutputStream
 
 @Composable
-fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
+fun DataScreen(vm: MainViewModel, onSetup: () -> Unit, onHealth: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { TrackingPrefs(context) }
     var recording by remember { mutableStateOf(prefs.enabled) }
@@ -86,8 +87,8 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit) {
         ScreenTitle("Your data")
         Card {
             Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Recording", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Column(Modifier.weight(1f).clickable(onClick = onHealth).padding(vertical = 8.dp)) {
+                    Text("Recording  ›", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Text(
                         if (recording) "Mode: ${prefs.mode.lowercase()}, $pointsToday points today" + (latest?.let { ", last fix " + Fmt.dayAndClock(it.timeMs, vm.zone) } ?: "")
                         else "Off", color = Quiet, fontSize = 12.5.sp,

@@ -91,7 +91,7 @@ fun SyncSection(vm: MainViewModel, refreshKey: Int) {
                 OutlinedButton(onClick = {
                     vm.io {
                         status = "Syncing…"
-                        status = runCatching { dropbox.syncNow() }.getOrElse { "Sync failed: ${it.message}" }
+                        status = runCatching { dropbox.syncNow() }.getOrElse { prefs.syncProblem = it.message ?: it.javaClass.simpleName; "Sync failed: ${it.message}" }
                     }
                 }, modifier = Modifier.weight(1f)) { Text("Sync now") }
                 OutlinedButton(onClick = { dropbox.disconnect(); connected = false }, modifier = Modifier.weight(1f)) { Text("Disconnect") }
@@ -198,7 +198,7 @@ private fun describe(b: DropboxSync.Backup, zone: ZoneId): String {
 }
 
 @Composable
-private fun PassDialog(
+internal fun PassDialog(
     title: String, body: String, onDismiss: () -> Unit, extra: @Composable () -> Unit = {},
     /** Choosing a new one: typed twice, because a slip would lock you out of every backup made with it. */
     setting: Boolean = false, onOk: (String) -> Unit,

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,11 +35,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lifedata.LifeDataApp
+import app.lifedata.core.Journey
 import app.lifedata.core.LocalDays
 import app.lifedata.core.Route
 import app.lifedata.core.Routes
-import app.lifedata.core.TimeEntry
-import app.lifedata.core.TripInfo
 import app.lifedata.ui.Card
 import app.lifedata.ui.DayMap
 import app.lifedata.ui.Dot
@@ -59,28 +59,26 @@ private const val DAYS = 180
 private val clock = DateTimeFormatter.ofPattern("h:mm a")
 private fun minuteOfDay(m: Int) = clock.format(LocalTime.of(m / 60, m % 60)).lowercase()
 
-private fun routes(entries: List<TimeEntry>, trips: List<TripInfo>, days: LocalDays) =
-    Routes.of(entries, trips, System.currentTimeMillis() - DAYS * 86_400_000L, days)
+private fun routes(journeys: List<Journey>, days: LocalDays) = Routes.of(journeys, System.currentTimeMillis() - DAYS * 86_400_000L, days)
 
-/** Trips you repeat, under the commute card. */
+/** Journeys you repeat, under the commute card. */
 @Composable
-fun RegularRoutes(vm: MainViewModel, entries: List<TimeEntry>, onRoute: (Long, Long) -> Unit) {
-    val trips by vm.trips.collectAsState()
+fun RegularRoutes(vm: MainViewModel, onRoute: (Long, Long) -> Unit) {
+    val journeys by vm.journeys.collectAsState()
     val places by vm.places.collectAsState()
-    // The visit you're in grows every minute, which changes no route.
-    val found by produceState<List<Route>?>(null, entries.size, trips) { value = withContext(Dispatchers.Default) { routes(entries, trips, vm.days.value) } }
+    val found by produceState<List<Route>?>(null, journeys) { journeys?.let { value = withContext(Dispatchers.Default) { routes(it, vm.days.value) } } }
     val list = found ?: return
     fun name(id: Long) = places.firstOrNull { it.id == id }?.name ?: "a place"
     SectionLabel("Regular routes (last 6 months)")
     Card {
-        if (list.isEmpty()) Text("Any trip you've made at least ${Routes.MIN_RUNS} times between the same two places shows here.", Modifier.padding(14.dp), color = Quiet, fontSize = 14.sp)
+        if (list.isEmpty()) Text("Any journey you've made at least ${Routes.MIN_RUNS} times between the same two places shows here.", Modifier.padding(14.dp), color = Quiet, fontSize = 14.sp)
         list.take(8).forEach { r ->
             Row(Modifier.fillMaxWidth().clickable { onRoute(r.fromId, r.toId) }.heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Dot(Fmt.color(modeColor(r.mode)))
                 Column(Modifier.weight(1f)) {
                     Text("${name(r.fromId)} → ${name(r.toId)}", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text("${r.runs.size} trips · ${modeName(r.mode).lowercase()} · best ${Fmt.duration(r.bestMs)}, worst ${Fmt.duration(r.worstMs)}", color = Quiet, fontSize = 12.sp)
+                    Text("${r.runs.size} journeys · ${modeName(r.mode).lowercase()} · best ${Fmt.duration(r.bestMs)}, worst ${Fmt.duration(r.worstMs)}", color = Quiet, fontSize = 12.sp)
                 }
                 Text(Fmt.duration(r.usualMs) + "  ›", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -88,25 +86,20 @@ fun RegularRoutes(vm: MainViewModel, entries: List<TimeEntry>, onRoute: (Long, L
     }
 }
 
-/** One repeated trip: the way you usually go, how long it takes by when you leave, and every time you've made it. */
+/** One repeated journey: the way you usually go, how long it takes by when you leave, and every time you've made it. */
 @Composable
-fun RouteScreen(vm: MainViewModel, fromId: Long, toId: Long, onTrip: (Long, Long) -> Unit, onBack: () -> Unit) {
-    val entries by vm.entries.collectAsState()
-    val trips by vm.trips.collectAsState()
+fun RouteScreen(vm: MainViewModel, fromId: Long, toId: Long, onTrip: (Long, Long) -> Unit, onJourney: (Long) -> Unit, onBack: () -> Unit) {
+    val journeys by vm.journeys.collectAsState()
     val places by vm.places.collectAsState()
     val db = (LocalContext.current.applicationContext as LifeDataApp).db
-    val route by produceState<Route?>(null, entries.size, trips) {
-        value = withContext(Dispatchers.Default) { routes(entries, trips, vm.days.value).firstOrNull { it.fromId == fromId && it.toId == toId } }
+    val route by produceState<Route?>(null, journeys) {
+        journeys?.let { all -> value = withContext(Dispatchers.Default) { routes(all, vm.days.value).firstOrNull { it.fromId == fromId && it.toId == toId } } }
     }
     // Of the recent runs, which still have their points, the one closest to the usual time shows the way you go.
-    val track by produceState(emptyList<Pair<Double, Double>>(), route) {
+    val tracks by produceState(emptyList<Pair<List<Pair<Double, Double>>, Long>>(), route) {
         val r = route ?: return@produceState
-        value = withContext(Dispatchers.IO) {
-            r.runs.filter { it.mode == r.mode }.takeLast(10).sortedBy { kotlin.math.abs(it.ms - r.usualMs) }.firstNotNullOfOrNull { run ->
-                val trip = db.trips().betweenNow(run.startMs, run.endMs).firstOrNull { it.startMs == run.startMs }
-                trip?.track(db.points().between(run.startMs, run.endMs + 1))?.filter { it.accuracyM <= 50f }?.map { it.lat to it.lon }?.takeIf { it.size >= 5 }
-            }.orEmpty()
-        }
+        value = r.runs.filter { it.mode == r.mode }.takeLast(10).sortedBy { kotlin.math.abs(it.span.ms - r.usualMs) }
+            .firstNotNullOfOrNull { run -> journeyTracks(db, run).takeIf { t -> t.size == run.legs.size && t.sumOf { it.first.size } >= 5 } }.orEmpty()
     }
     val from = places.firstOrNull { it.id == fromId }; val to = places.firstOrNull { it.id == toId }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
@@ -118,9 +111,9 @@ fun RouteScreen(vm: MainViewModel, fromId: Long, toId: Long, onTrip: (Long, Long
         if (r == null) { item { Text("Working it out…", color = Quiet) }; return@LazyColumn }
         item {
             val color = modeColor(r.mode)
-            Text("${r.runs.size} trips in the last 6 months, mostly ${modeName(r.mode).lowercase()}", color = Quiet, fontSize = 13.sp)
+            Text("${r.runs.size} journeys in the last 6 months, mostly ${modeName(r.mode).lowercase()}", color = Quiet, fontSize = 13.sp)
             DayMap(
-                route = emptyList(), routes = listOf(track to color),
+                route = emptyList(), routes = tracks,
                 pins = listOfNotNull(from?.let { MapPin(it.lat, it.lon, 0xFF1E7B44) }, to?.let { MapPin(it.lat, it.lon, 0xFFB3261E, highlight = true) }),
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(200.dp).clip(RoundedCornerShape(16.dp)),
             )
@@ -154,16 +147,29 @@ fun RouteScreen(vm: MainViewModel, fromId: Long, toId: Long, onTrip: (Long, Long
                     if (lines.isNotEmpty()) Text(lines.joinToString(" "), Modifier.padding(top = 6.dp), color = Ink, fontSize = 13.sp)
                 }
             }
+            if (r.ways.size > 1 || r.ways.any { it.typical.hasLegs }) Card(Modifier.padding(top = 12.dp)) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    val longest = r.ways.maxOf { it.typical.span.ms }
+                    r.ways.forEach { w ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(modeName(w.mode), Modifier.width(72.dp), color = Quiet, fontSize = 13.sp)
+                            LegStrip(w.typical, Modifier.weight(1f), longest)
+                            Text(Fmt.duration(w.typical.span.ms), Modifier.padding(start = 10.dp), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Text("Usual time, door to door, walks and waits included.", Modifier.padding(top = 4.dp), color = Quiet, fontSize = 12.sp)
+                }
+            }
             SectionLabel("Every time")
         }
         items(r.runs.reversed().take(100)) { run ->
-            val at = vm.days.value.at(run.startMs)
-            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { onTrip(run.startMs, run.endMs) }, verticalAlignment = Alignment.CenterVertically) {
+            val at = vm.days.value.at(run.span.startMs)
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { if (run.hasLegs) onJourney(run.span.startMs) else onTrip(run.span.startMs, run.span.endMs) }, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(DateTimeFormatter.ofPattern("EEE d MMM").format(at) + ", left " + Fmt.clock(run.startMs, at.zone), color = Ink, fontSize = 14.sp)
-                    if (run.mode != r.mode) Text(modeName(run.mode), color = Quiet, fontSize = 12.sp)
+                    Text(DateTimeFormatter.ofPattern("EEE d MMM").format(at) + ", left " + Fmt.clock(run.span.startMs, at.zone), color = Ink, fontSize = 14.sp)
+                    if (run.mode != r.mode || run.hasLegs) Text(journeyWays(run), color = Quiet, fontSize = 12.sp)
                 }
-                Text(Fmt.duration(run.ms) + "  ›", color = if (run.ms == r.bestMs) Fmt.color(0xFF1E7B44) else Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(Fmt.duration(run.span.ms) + "  ›", color = if (run.span.ms == r.bestMs) Fmt.color(0xFF1E7B44) else Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
