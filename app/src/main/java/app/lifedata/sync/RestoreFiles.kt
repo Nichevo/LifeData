@@ -27,10 +27,15 @@ object RestoreFiles {
 
     /** Leaves [copy] to be swapped in at the next start, moving it there. Throws, changing nothing, if this app couldn't open it. */
     fun stage(db: File, copy: File, newestVersion: Int) {
+        mustOpen(copy, newestVersion)
+        put(copy, waiting(db))
+    }
+
+    /** Throws if this app couldn't open [copy]. */
+    fun mustOpen(copy: File, newestVersion: Int) {
         val version = versionOf(copy)
         require(version != null && version > 0) { "That backup isn't a LifeData database." }
         require(version <= newestVersion) { "That backup was made by a newer LifeData. Update the app, then restore it." }
-        put(copy, waiting(db))
     }
 
     fun canUndo(db: File) = before(db).exists()

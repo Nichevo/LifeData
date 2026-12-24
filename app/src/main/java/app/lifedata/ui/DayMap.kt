@@ -23,12 +23,13 @@ import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.expressions.Expression
+import org.json.JSONObject
 
 /** A photo shown on the map where it was taken. */
 data class MapPhoto(val lat: Double, val lon: Double, val badge: android.graphics.Bitmap)
 
 /** A pin on the map: a visit or place, drawn as a coloured dot. */
-data class MapPin(val lat: Double, val lon: Double, val colorArgb: Long, val highlight: Boolean = false)
+data class MapPin(val lat: Double, val lon: Double, val colorArgb: Long, val highlight: Boolean = false, val label: String? = null)
 
 private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 
@@ -146,7 +147,7 @@ private fun draw(map: MapLibreMap, style: Style, lines: List<Pair<List<Pair<Doub
     }
     val points = pins.joinToString(",") { p ->
         val hex = String.format("#%06X", p.colorArgb and 0xFFFFFF)
-        """{"type":"Feature","geometry":{"type":"Point","coordinates":[${p.lon},${p.lat}]},"properties":{"c":"$hex","h":${p.highlight}}}"""
+        """{"type":"Feature","geometry":{"type":"Point","coordinates":[${p.lon},${p.lat}]},"properties":{"c":"$hex","h":${p.highlight},"t":${JSONObject.quote(p.label.orEmpty())}}}"""
     }
     val routeJson = """{"type":"FeatureCollection","features":[$line]}"""
     val pinJson = """{"type":"FeatureCollection","features":[$points]}"""
@@ -164,6 +165,14 @@ private fun draw(map: MapLibreMap, style: Style, lines: List<Pair<List<Pair<Doub
             PropertyFactory.circleRadius(Expression.switchCase(Expression.get("h"), Expression.literal(11f), Expression.literal(8f))),
             PropertyFactory.circleStrokeColor("#FFFFFF"),
             PropertyFactory.circleStrokeWidth(3f),
+        ))
+        style.addLayer(SymbolLayer("pin-labels", "pins").withProperties(
+            PropertyFactory.textField(Expression.get("t")),
+            // One the map's own style uses, or nothing would be drawn.
+            PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+            PropertyFactory.textSize(13f), PropertyFactory.textColor("#1A1A1A"),
+            PropertyFactory.textHaloColor("#FFFFFF"), PropertyFactory.textHaloWidth(1.5f),
+            PropertyFactory.textAnchor("top"), PropertyFactory.textOffset(arrayOf(0f, 0.8f)),
         ))
     }
 

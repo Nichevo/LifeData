@@ -35,6 +35,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lifedata.core.Journey
+import app.lifedata.core.Journeys
+import app.lifedata.core.Span
 import app.lifedata.core.VisitTimes
 import app.lifedata.data.Gap
 import app.lifedata.data.TripEntity
@@ -52,7 +55,7 @@ import app.lifedata.ui.ScreenTitle
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Long) -> Unit = { _, _ -> }) {
+fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Long) -> Unit = { _, _ -> }, onJourney: (Long) -> Unit = {}) {
     val day by vm.day.collectAsState()
     val visits by vm.dayVisits.collectAsState()
     val trips by vm.dayTrips.collectAsState()
@@ -83,11 +86,21 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
     val gaps by vm.dayGaps.collectAsState()
     var filling by remember { mutableStateOf<Gap?>(null) }
 
-    val items: List<Any> = (visits + trips + gaps).sortedBy { when (it) { is VisitEntity -> it.startMs; is TripEntity -> it.startMs; else -> (it as Gap).span.startMs } }
+    // Several ways of travelling in a row are one line, in place of the trips and waits it's made of.
+    val journeys by vm.dayJourneys.collectAsState()
+    val open = remember(day) { androidx.compose.runtime.mutableStateListOf<Long>() }
+    val shownIds = trips.map { it.id }.toSet()
+    // Its trips can be replaced a moment before it is.
+    val joined = journeys.filter { j -> j.hasLegs && j.legs.any { it.tripId in shownIds } }
+    val inJourney = joined.flatMap { j -> j.legs.map { it.tripId } }.toSet()
+    val waits = joined.flatMap { j -> j.waits.mapNotNull { it.visitId } }.toSet()
+    val items: List<Any> = (visits.filter { it.id !in waits } + trips.filter { it.id !in inJourney } + gaps + joined).sortedBy {
+        when (it) { is VisitEntity -> it.startMs; is TripEntity -> it.startMs; is Journey -> it.span.startMs; else -> (it as Gap).span.startMs }
+    }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         app.lifedata.ui.DayHeader("Timeline", day, java.time.LocalDate.now(vm.zone)) { vm.day.value = it }
-        val pins = visits.mapNotNull { v ->
+        val pins = visits.filter { it.id !in waits }.mapNotNull { v ->
             places.firstOrNull { it.id == v.placeId }?.let { p -> MapPin(p.lat, p.lon, tree.byId[vm.categoryOf(v)]?.colorArgb ?: 0xFF9AA0A6) }
         }
         DayMap(
@@ -141,6 +154,15 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                             Text(Fmt.duration(minOf(item.endMs, vm.startOf(day.plusDays(1))) - maxOf(item.startMs, vm.startOf(day))), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
+                    is Journey -> JourneyRow(
+                        item, places, item.span.startMs in open,
+                        msOnDay = { (minOf(it.endMs, vm.startOf(day.plusDays(1))) - maxOf(it.startMs, vm.startOf(day))).coerceAtLeast(0) },
+                        clocks = { Fmt.clock(it.startMs, vm.zone) + " to " + Fmt.clock(it.endMs, vm.zone) },
+                        onToggle = { if (!open.remove(item.span.startMs)) open.add(item.span.startMs) },
+                        onLeg = { onTrip(it.span.startMs, it.span.endMs) },
+                        onWait = { w -> visits.firstOrNull { it.id == w.visitId }?.let { selected = it } },
+                        onOpen = { onJourney(item.span.startMs) },
+                    )
                     is Gap -> GapRow(
                         item, places, vm.startOf(day), vm.startOf(day.plusDays(1)), vm.zoneAt(item.span.startMs),
                         onStretch = { v -> vm.io { vm.repo.fillGap(item, v) } },
@@ -188,6 +210,14 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                     if (short && before != null && after != null && before.id != after.id && before.source != "mileagelog" && after.source != "mileagelog") {
                         OutlinedButton(onClick = { vm.io { vm.repo.joinTrips(before, after) }; selected = null }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
                             Text("Just a pause? Join the ${modeName(modeOf(before.mode)).lowercase()} either side")
+                        }
+                    }
+                    if (before != null && after != null && before.id != after.id) {
+                        val between = Span(before.endMs, maxOf(before.endMs, after.startMs))
+                        if (v.id in waits) OutlinedButton(onClick = { vm.io { vm.repo.markJourney(between, false) }; selected = null }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                            Text("More than a wait? Make it a real stop")
+                        } else if (between.ms <= Journeys.MAX_WAIT_MS) OutlinedButton(onClick = { vm.io { vm.repo.markJourney(between, true) }; selected = null }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                            Text("Just waiting? Make it one journey")
                         }
                     }
                     if (place?.area != null) siteOf(v, place, points)?.let { r ->

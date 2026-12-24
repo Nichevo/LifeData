@@ -2,6 +2,7 @@ package app.lifedata.data
 
 import app.lifedata.core.Geo
 import app.lifedata.core.GeoPoint
+import app.lifedata.core.Legs
 import app.lifedata.core.Span
 import app.lifedata.core.Spans
 import app.lifedata.core.TravelMode
@@ -24,6 +25,29 @@ internal object TripParts {
         // Only an activity change near this trip counts; an old "in vehicle" from hours ago doesn't.
         val near = activities.filter { it.entering && it.timeMs in (span.startMs - 10 * 60_000)..span.endMs }.map { it.timeMs to modeFor(it.type) }
         return TravelModes.decide(TravelModes.mainActivity(near, span.startMs, span.endMs), distanceM, span.ms, points)
+    }
+
+    /** Part of a journey made one way. */
+    data class Leg(val span: Span, val distanceM: Double, val mode: TravelMode)
+
+    /**
+     * A journey cut where you changed from walking to riding or back, so the walk to the car and the
+     * drive are each a trip. Most come back whole, as [distanceM] long.
+     */
+    fun legs(span: Span, distanceM: Double, points: List<GeoPoint>, activities: List<ActivityEntity>): List<Leg> {
+        val events = activities.filter { it.entering && it.timeMs in (span.startMs - 10 * 60_000)..span.endMs }.map { it.timeMs to modeFor(it.type) }
+        var spans = Legs.split(span, points, events)
+        while (true) {
+            val whole = Geo.pathLengthM(points, span)
+            val legs = spans.map { s ->
+                val m = if (spans.size == 1) distanceM else distanceM * if (whole > 0) Geo.pathLengthM(points, s) / whole else s.ms.toDouble() / span.ms
+                Leg(s, m, modeOf(s, m, points.filter { it.timeMs in s.startMs..s.endMs }, activities))
+            }
+            // Two in a row that turn out to be the same kind of travel are one.
+            val same = legs.zipWithNext().indexOfFirst { (a, b) -> a.mode == b.mode }
+            if (same < 0) return legs
+            spans = spans.take(same) + Span(spans[same].startMs, spans[same + 1].endMs) + spans.drop(same + 2)
+        }
     }
 
     private fun modeFor(type: String) = when (type) {

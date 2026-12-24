@@ -52,9 +52,12 @@ class InsightEngine(
     private val tree: CategoryTree,
     private val days: LocalDays,
     private val now: Long,
+    /** Whole journeys, door to door, for the commute. Without them each trip is taken as one. */
+    journeys: List<Span>? = null,
 ) {
     val visits = entries.filter { it.placeId != null }.sortedBy { it.startMs }
     val trips = entries.filter { it.placeId == null }.sortedBy { it.startMs }
+    private val journeys = journeys ?: trips.map { Span(it.startMs, it.endMs) }
     private fun name(id: Long) = placeNames[id] ?: "a place"
     private fun date(ms: Long) = days.date(ms)
     private fun zdt(ms: Long): ZonedDateTime = days.at(ms)
@@ -244,8 +247,8 @@ class InsightEngine(
         val spread = leaveMed?.let { m -> leaves.map { abs(it.toSecondOfDay() - m.toSecondOfDay()) / 60 }.sorted().let { it[it.size / 2] } }
         val usual = UsualTimes(leaveMed, median(arrive), lwAll, lwFri, median(homeBy), spread)
 
-        // Commute: trips that start right after home and end right before work.
-        val commutes = trips.filter { it.startMs >= from }.mapNotNull { t ->
+        // Commute: journeys that start right after home and end right before work.
+        val commutes = journeys.filter { it.startMs >= from }.mapNotNull { t ->
             val before = recent.lastOrNull { it.endMs <= t.startMs + 60_000 }
             val after = recent.firstOrNull { it.startMs >= t.endMs - 60_000 }
             if (before != null && after != null && isHome(before) && isWork(after) && t.startMs - before.endMs < 30 * 60_000L) t else null

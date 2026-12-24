@@ -19,6 +19,8 @@ interface PointDao {
     /** The phone's own latest fix. Points that came with a car trip say nothing about the recorder. */
     @Query("SELECT * FROM points WHERE source = 'phone' ORDER BY timeMs DESC LIMIT 1")
     fun latest(): Flow<PointEntity?>
+    @Query("SELECT timeMs FROM points WHERE source = 'phone' AND timeMs >= :from AND timeMs < :to ORDER BY timeMs")
+    suspend fun phoneTimes(from: Long, to: Long): List<Long>
     @Query("SELECT COUNT(*) FROM points WHERE source = 'phone' AND timeMs >= :from")
     fun countSince(from: Long): Flow<Int>
     @Query("SELECT MIN(timeMs) FROM points") suspend fun firstMs(): Long?
@@ -107,6 +109,31 @@ interface RemovedDao {
 interface OutageDao {
     @Insert suspend fun insert(o: OutageEntity)
     @Query("SELECT * FROM outages WHERE endMs > :from AND startMs < :to ORDER BY startMs") suspend fun between(from: Long, to: Long): List<OutageEntity>
+}
+
+@Dao
+interface GpsOnDao {
+    @Insert suspend fun insert(g: GpsOnEntity)
+    @Query("SELECT * FROM gps_on WHERE endMs > :from ORDER BY startMs") suspend fun since(from: Long): List<GpsOnEntity>
+    @Query("SELECT MIN(startMs) FROM gps_on") suspend fun firstMs(): Long?
+    @Query("DELETE FROM gps_on WHERE endMs < :before") suspend fun deleteOlderThan(before: Long)
+}
+
+@Dao
+interface JourneyMarkDao {
+    @Insert suspend fun insert(m: JourneyMarkEntity)
+    @Query("SELECT * FROM journey_marks ORDER BY id") fun all(): Flow<List<JourneyMarkEntity>>
+    @Query("SELECT * FROM journey_marks ORDER BY id") suspend fun allNow(): List<JourneyMarkEntity>
+    @Query("DELETE FROM journey_marks WHERE id = :id") suspend fun delete(id: Long)
+}
+
+@Dao
+interface AwayEditDao {
+    @Insert suspend fun insert(e: AwayEditEntity): Long
+    @Update suspend fun update(e: AwayEditEntity)
+    @Query("SELECT * FROM away_edits ORDER BY id") fun all(): Flow<List<AwayEditEntity>>
+    @Query("SELECT * FROM away_edits WHERE id = :id") suspend fun byIdNow(id: Long): AwayEditEntity?
+    @Query("DELETE FROM away_edits WHERE id = :id") suspend fun delete(id: Long)
 }
 
 @Dao

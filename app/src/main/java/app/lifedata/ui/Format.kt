@@ -39,6 +39,14 @@ object Fmt {
         } + " at " + clock(ms, zone)
     }
 
+    /** "just now", "2 minutes ago", then as [dayAndClock]. */
+    fun ago(ms: Long, zone: ZoneId, now: Long = System.currentTimeMillis()): String = when (val mins = (now - ms) / 60_000) {
+        0L -> "just now"
+        1L -> "1 minute ago"
+        in 2L..59L -> "$mins minutes ago"
+        else -> dayAndClock(ms, zone, now)
+    }
+
     /** The zone a place's clocks keep, or null when they showed the same as this phone's do. */
     fun placeZone(name: String?, atMs: Long, phone: ZoneId): ZoneId? = name?.let { runCatching { ZoneId.of(it) }.getOrNull() }
         ?.takeIf { Instant.ofEpochMilli(atMs).let { at -> it.rules.getOffset(at) != phone.rules.getOffset(at) } }

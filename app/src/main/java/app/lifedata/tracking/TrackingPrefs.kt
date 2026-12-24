@@ -33,6 +33,11 @@ class TrackingPrefs(context: Context) {
         get() = p.getLong("alertedFor", 0)
         set(v) = p.edit().putLong("alertedFor", v).apply()
 
+    /** Since when GPS has been on, or 0. Kept here so that a stop nobody saw coming doesn't lose it. */
+    var gpsOnMs: Long
+        get() = p.getLong("gpsOn", 0)
+        set(v) = p.edit().putLong("gpsOn", v).apply()
+
     var lastProcessedMs: Long
         get() = p.getLong("lastProcessed", 0)
         set(v) = p.edit().putLong("lastProcessed", v).apply()

@@ -22,7 +22,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         throw e // Android stopped it, off Wi-Fi say. It will run again.
     } catch (e: Throwable) {
         // Even running out of memory has to be reported, or backups could stop without you knowing.
-        SyncPrefs(applicationContext).lastSyncResult = "Sync failed: ${e.message ?: e.javaClass.simpleName}"
+        SyncPrefs(applicationContext).let { it.lastSyncResult = "Sync failed: ${e.message ?: e.javaClass.simpleName}"; it.syncProblem = e.message ?: e.javaClass.simpleName }
         if (runAttemptCount < 3) Result.retry() else Result.failure()
     }
 

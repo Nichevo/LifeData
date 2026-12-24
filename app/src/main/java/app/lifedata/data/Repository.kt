@@ -6,18 +6,23 @@ import app.lifedata.core.CategoryNode
 import app.lifedata.core.CategoryTree
 import app.lifedata.core.Covered
 import app.lifedata.core.ExportRow
+import app.lifedata.core.DayRecorded
 import app.lifedata.core.Exporters
 import app.lifedata.core.Gaps
 import app.lifedata.core.Geo
 import app.lifedata.core.GeoPoint
+import app.lifedata.core.Journeys
 import app.lifedata.core.Pause
+import app.lifedata.core.LocalDays
 import app.lifedata.core.Pauses
+import app.lifedata.core.Recorded
 import app.lifedata.core.TimeEntry
 import app.lifedata.core.TravelMode
 import app.lifedata.core.Goal
 import app.lifedata.core.GoalKind
 import app.lifedata.core.Span
 import app.lifedata.core.Spans
+import app.lifedata.core.TripAway
 import app.lifedata.core.TripInfo
 import app.lifedata.processing.DayProcessor
 import kotlinx.coroutines.flow.Flow
@@ -87,6 +92,32 @@ class Repository(val db: AppDatabase) {
     /** You were still at the place before the gap, or already at the one after it. */
     suspend fun fillGap(gap: Gap, stretch: VisitEntity) =
         if (stretch.id == gap.before?.id) setVisitTimes(stretch, stretch.startMs, gap.span.endMs) else setVisitTimes(stretch, gap.span.startMs, stretch.endMs)
+
+    /** How recording has gone lately, for the recording health page. */
+    data class Health(
+        val days: List<DayRecorded>, /** Time with GPS on, for each of [days]. */ val gpsMs: List<Long>,
+        /** Before this, GPS time is worked out from the fixes, because it wasn't noted yet. Null if it all was. */ val gpsEstimatedUntil: Long?,
+        /** Whether the recorder or Location was off for most of what the worst day missed. */ val worstWasOff: Boolean,
+    ) {
+        val worst: DayRecorded? get() = days.maxByOrNull { it.missedMs }?.takeIf { it.missedMs > 0 }
+        val missedMs: Long get() = days.sumOf { it.missedMs }
+        val fraction: Double get() = 1 - missedMs.toDouble() / days.sumOf { it.wholeMs }.coerceAtLeast(1)
+    }
+
+    /** The last [count] days. [gpsSince] is when GPS last went on, if it still is. Null before anything is recorded. */
+    suspend fun health(days: LocalDays, stopped: Boolean, gpsSince: Long?, count: Int = 28, now: Long = System.currentTimeMillis()): Health? {
+        val first = listOfNotNull(db.visits().nextStart(0), db.trips().nextStart(0)).minOrNull() ?: return null
+        val from = days.startOf(days.date(now).minusDays(count - 1L))
+        val missed = gaps(from, now, stopped, now).filter { !it.removed }.map { it.span }
+        val list = Recorded.byDay(missed, days, count, first, now)
+        val noted = db.gpsOn().firstMs() ?: gpsSince ?: now
+        val gps = Recorded.gpsFrom(db.points().phoneTimes(from, noted)) + db.gpsOn().since(from).map { Span(it.startMs, it.endMs) } + listOfNotNull(gpsSince?.let { Span(it, now) })
+        val h = Health(list, Recorded.perDay(gps, days, list.map { it.date }), noted.takeIf { days.startOf(days.date(it)) > maxOf(from, first) }, false)
+        val worst = h.worst ?: return h
+        val day = Span(days.startOf(worst.date), days.startOf(worst.date.plusDays(1)))
+        val off = Covered(db.outages().between(day.startMs, day.endMs).map { Span(it.startMs, it.endMs) })
+        return h.copy(worstWasOff = missed.filter { it.overlaps(day) }.sumOf { off.coveredMs(Span(maxOf(it.startMs, day.startMs), minOf(it.endMs, day.endMs))) } * 2 >= worst.missedMs)
+    }
 
     // ---- Needs a look ---------------------------------------------------------------------------
 
@@ -411,6 +442,46 @@ class Repository(val db: AppDatabase) {
 
     suspend fun setNote(visit: VisitEntity, note: String?) = editVisit(visit) { it.copy(note = note?.trim()?.ifBlank { null }) }
 
+    // ---- Journeys -------------------------------------------------------------------------------
+
+    /**
+     * One-off tidy: trips from before LifeData could tell a walk to the car from the drive after it.
+     * Only ones you haven't touched, and only where the points and activity changes are still kept.
+     */
+    suspend fun cutIntoLegs() {
+        for (id in db.trips().fromSource("auto").map { it.id }) edit {
+            val t = db.trips().byIdNow(id)?.takeIf { it.source == "auto" } ?: return@edit
+            val points = db.points().between(t.startMs, t.endMs + 1).filter { it.source != TripEntity.MILEAGE && it.accuracyM <= 150f }
+                .map { GeoPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps) }
+            val legs = TripParts.legs(t.span, t.distanceM, points, db.activities().between(t.startMs - 10 * 60_000L, t.endMs))
+            if (legs.size < 2) return@edit
+            val rows = legs.map { t.copy(id = 0, startMs = it.span.startMs, endMs = it.span.endMs, distanceM = it.distanceM, mode = it.mode.name) }
+            db.trips().update(rows.first().copy(id = t.id))
+            db.trips().insertAll(rows.drop(1))
+        }
+    }
+
+    /** You said the time [between] two trips is part of one journey, or that it ends it. */
+    suspend fun markJourney(between: Span, together: Boolean) = edit {
+        db.journeyMarks().allNow().filter { Journeys.about(Span(it.startMs, it.endMs), between) }.forEach { db.journeyMarks().delete(it.id) }
+        db.journeyMarks().insert(JourneyMarkEntity(startMs = between.startMs, endMs = between.endMs, together = together))
+    }
+
+    // ---- Trips away -----------------------------------------------------------------------------
+
+    /** Changes one trip away, keeping whatever else you'd changed about it. */
+    private suspend fun editAway(trip: TripAway, change: (AwayEditEntity) -> AwayEditEntity) = edit {
+        val saved = trip.edit?.let { db.awayEdits().byIdNow(it.id) }
+        val row = change(saved ?: AwayEditEntity(startMs = trip.span.startMs, endMs = trip.span.endMs))
+        if (saved != null) db.awayEdits().update(row) else db.awayEdits().insert(row)
+    }
+
+    /** A blank name goes back to the one worked out from where you slept. */
+    suspend fun renameAway(trip: TripAway, name: String) = editAway(trip) { it.copy(name = name.trim().ifBlank { null }) }
+    suspend fun setAwayDates(trip: TripAway, span: Span) = editAway(trip) { it.copy(startMs = span.startMs, endMs = span.endMs, dates = true) }
+    suspend fun hideAway(trip: TripAway) = editAway(trip) { it.copy(hidden = true) }
+    suspend fun bringBackAway(ids: List<Long>) = edit { ids.forEach { id -> db.awayEdits().byIdNow(id)?.let { db.awayEdits().update(it.copy(hidden = false)) } } }
+
     // ---- Data controls ----------------------------------------------------------------------
 
     /**
@@ -426,6 +497,7 @@ class Repository(val db: AppDatabase) {
         db.trips().deleteStartingBetween(fromMs, toMs)
         db.points().deleteBetween(fromMs, toMs)
         db.activities().deleteBetween(fromMs, toMs)
+        db.journeyMarks().allNow().filter { it.endMs > fromMs && it.startMs < toMs }.forEach { db.journeyMarks().delete(it.id) }
         db.removed().insertAll(listOf(RemovedEntity(startMs = day.startMs, endMs = day.endMs)))
     }
 

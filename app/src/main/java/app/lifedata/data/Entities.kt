@@ -108,6 +108,27 @@ data class RemovedEntity(
 @Entity(tableName = "outages", indices = [Index("startMs")])
 data class OutageEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val startMs: Long, val endMs: Long)
 
+/** GPS was on. Kept for a few weeks, to show how hard recording is on the battery. */
+@Entity(tableName = "gps_on", indices = [Index("startMs")])
+data class GpsOnEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val startMs: Long, val endMs: Long)
+
+/** You said whether the time between two trips is part of one journey ([together]) or ends it. See app.lifedata.core.Journeys. */
+@Entity(tableName = "journey_marks")
+data class JourneyMarkEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val startMs: Long, val endMs: Long, val together: Boolean)
+
+/** Your changes to a trip away. The trips themselves are worked out from visits: see app.lifedata.core.TripsAway. */
+@Entity(tableName = "away_edits")
+data class AwayEditEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val startMs: Long,
+    val endMs: Long,
+    val name: String? = null,
+    /** Not a trip away after all. */
+    val hidden: Boolean = false,
+    /** The times are ones you chose, not only where to find the trip. */
+    val dates: Boolean = false,
+)
+
 @Entity(tableName = "trips", indices = [Index("startMs")])
 data class TripEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

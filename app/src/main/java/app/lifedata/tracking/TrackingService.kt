@@ -25,6 +25,7 @@ import app.lifedata.LifeDataApp
 import app.lifedata.widget.WidgetUpdater
 import app.lifedata.R
 import app.lifedata.core.Geo
+import app.lifedata.data.GpsOnEntity
 import app.lifedata.data.OutageEntity
 import app.lifedata.data.PointEntity
 import app.lifedata.ui.MainActivity
@@ -121,6 +122,8 @@ class TrackingService : LifecycleService() {
     private fun started() {
         if (recording) return
         recording = true
+        // Left over from being stopped while on the move: GPS went off about when it was last heard from.
+        gpsOff(prefs.lastSeenMs)
         val since = listOf(prefs.lastSeenMs, prefs.locationOffMs).filter { it > 0 }.minOrNull() ?: 0L
         prefs.locationOffMs = 0
         if (locationOn(this)) backSince(since)
@@ -154,6 +157,13 @@ class TrackingService : LifecycleService() {
                 settle()
             }
         }
+    }
+
+    /** Notes how long GPS was on, for the recording health page. */
+    private fun gpsOff(at: Long) {
+        val since = prefs.gpsOnMs
+        prefs.gpsOnMs = 0
+        if (since in 1 until at) app.appScope.launch { app.db.gpsOn().insert(GpsOnEntity(startMs = since, endMs = at)) }
     }
 
     override fun onCreate() {
@@ -217,6 +227,7 @@ class TrackingService : LifecycleService() {
         lastHeardMs = SystemClock.elapsedRealtime()
         scheduleQuietCheck()
         prefs.mode = MODE_MOVING
+        if (prefs.gpsOnMs == 0L) prefs.gpsOnMs = System.currentTimeMillis()
         recent.clear()
         geofencing.removeGeofences(geofencePendingIntent())
         val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 15_000)
@@ -233,6 +244,7 @@ class TrackingService : LifecycleService() {
         stay = at
         getSystemService(AlarmManager::class.java).cancel(quietCheck)
         prefs.mode = MODE_STILL
+        gpsOff(System.currentTimeMillis())
         fused.removeLocationUpdates(callback)
         // A cheap Wi-Fi/cell fix every 15 minutes is the heartbeat that says "still here".
         val cheap = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 15 * 60_000L)
@@ -325,6 +337,7 @@ class TrackingService : LifecycleService() {
     override fun onDestroy() {
         running = false
         if (recording) {
+            gpsOff(System.currentTimeMillis())
             prefs.lastSeenMs = System.currentTimeMillis()
             unregisterReceiver(locationSwitch)
         }

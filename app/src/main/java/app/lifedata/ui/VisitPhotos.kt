@@ -63,14 +63,14 @@ private val photoPermission = if (Build.VERSION.SDK_INT >= 33) Manifest.permissi
 /** A photo from the phone's gallery (nothing is copied), with a preview-sized image. */
 data class Photo(val uri: Uri, val takenMs: Long, val thumb: Bitmap?)
 
-/** Asks for gallery access if needed, then loads the photos taken between the two times. */
+/** Asks for gallery access if needed, then loads the photos taken between the two times, or [limit] of them spread over it. */
 @Composable
-fun rememberPhotos(startMs: Long, endMs: Long): Pair<List<Photo>?, (() -> Unit)?> {
+fun rememberPhotos(startMs: Long, endMs: Long, limit: Int = 60): Pair<List<Photo>?, (() -> Unit)?> {
     val context = LocalContext.current
     var allowed by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, photoPermission) == PackageManager.PERMISSION_GRANTED) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
     var photos by remember(startMs, endMs) { mutableStateOf<List<Photo>?>(null) }
-    LaunchedEffect(startMs, endMs, allowed) { if (allowed) photos = withContext(Dispatchers.IO) { loadPhotos(context, startMs, endMs) } }
+    LaunchedEffect(startMs, endMs, allowed) { if (allowed) photos = withContext(Dispatchers.IO) { loadPhotos(context, startMs, endMs, limit) } }
     return photos to (if (allowed) null else ({ ask.launch(photoPermission) }))
 }
 
@@ -130,7 +130,7 @@ fun PhotoViewer(list: List<Photo>, start: Int, onClose: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onClose) { Text("Close", color = Color.White) }
                 val p = list[pager.currentPage]
-                Text("${pager.currentPage + 1} of ${list.size} · ${Fmt.clock(p.takenMs, ZoneId.systemDefault())}", color = Color.White, fontSize = 14.sp,
+                Text("${pager.currentPage + 1} of ${list.size} · ${if (list.last().takenMs - list.first().takenMs > 86_400_000L) Fmt.dayAndClock(p.takenMs, ZoneId.systemDefault()) else Fmt.clock(p.takenMs, ZoneId.systemDefault())}", color = Color.White, fontSize = 14.sp,
                     modifier = Modifier.weight(1f))
                 TextButton(onClick = {
                     context.startActivity(Intent(Intent.ACTION_VIEW, p.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
@@ -150,20 +150,21 @@ fun photoCount(context: Context, startMs: Long, endMs: Long): Int {
     )?.use { it.count } ?: 0
 }
 
-private fun loadPhotos(context: Context, startMs: Long, endMs: Long): List<Photo> {
-    val out = mutableListOf<Photo>()
+private fun loadPhotos(context: Context, startMs: Long, endMs: Long, limit: Int): List<Photo> {
+    val all = mutableListOf<Pair<Long, Long>>()
     val proj = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_TAKEN)
     context.contentResolver.query(
         MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj,
         "${MediaStore.Images.Media.DATE_TAKEN} >= ? AND ${MediaStore.Images.Media.DATE_TAKEN} < ?",
         arrayOf(startMs.toString(), endMs.toString()), "${MediaStore.Images.Media.DATE_TAKEN} ASC",
     )?.use { c ->
-        while (c.moveToNext() && out.size < 60) {
-            val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(0))
-            out += Photo(uri, c.getLong(1), runCatching { context.contentResolver.loadThumbnail(uri, Size(480, 480), null) }.getOrNull())
-        }
+        while (c.moveToNext()) all += c.getLong(0) to c.getLong(1)
     }
-    return out
+    val some = if (all.size <= limit) all else List(limit) { all[(it.toLong() * all.size / limit).toInt()] }
+    return some.map { (id, taken) ->
+        val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+        Photo(uri, taken, runCatching { context.contentResolver.loadThumbnail(uri, Size(480, 480), null) }.getOrNull())
+    }
 }
 
 /** A small round version of a photo with a white ring, for showing on the map. */

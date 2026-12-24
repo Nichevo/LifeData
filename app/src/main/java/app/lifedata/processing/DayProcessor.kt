@@ -166,20 +166,22 @@ class DayProcessor(private val db: AppDatabase, private val zone: () -> ZoneId =
         val corrected = keptTrips.filter { it.source == "manual" }.associateByTo(LinkedHashMap()) { it.id }
         val trips = mutableListOf<TripEntity>()
         for (t in walks) {
-            val whole = Span(t.startMs, t.endMs)
-            for (part in Spans.subtract(whole, spokenFor, minMs = 1)) {
+            val legs = TripParts.legs(Span(t.startMs, t.endMs), t.distanceM, t.points, activities)
+            /** The leg a trip you corrected is about: the one it mostly lies in. */
+            fun legOf(y: TripEntity) = legs.maxByOrNull { minOf(it.span.endMs, y.endMs) - maxOf(it.span.startMs, y.startMs) }
+            for (leg in legs) for (part in Spans.subtract(leg.span, spokenFor, minMs = 1)) {
                 if (cleared.coveredMs(part) * 2 > part.ms) continue
-                val all = part == whole
-                val distanceM = if (all) t.distanceM else Geo.pathLengthM(t.points, part)
+                val all = part == leg.span
+                val distanceM = if (all) leg.distanceM else Geo.pathLengthM(t.points, part)
                 // The rest of a trip you corrected or confirmed while you were still on it belongs to it.
-                val yours = corrected.values.firstOrNull { it.span.overlaps(whole) && (it.endMs == part.startMs || it.startMs == part.endMs) }
+                val yours = corrected.values.firstOrNull { it.span.overlaps(leg.span) && (it.endMs == part.startMs || it.startMs == part.endMs) && legOf(it) === leg }
                 if (yours != null) {
                     corrected[yours.id] = yours.copy(startMs = minOf(yours.startMs, part.startMs), endMs = maxOf(yours.endMs, part.endMs), distanceM = yours.distanceM + distanceM)
                     continue
                 }
                 if (!all && !TripParts.worthKeeping(part, distanceM)) continue
-                val points = if (all) t.points else t.points.filter { it.timeMs in part.startMs..part.endMs }
-                trips += TripEntity(startMs = part.startMs, endMs = part.endMs, distanceM = distanceM, mode = TripParts.modeOf(part, distanceM, points, activities).name)
+                val mode = if (all) leg.mode else TripParts.modeOf(part, distanceM, t.points.filter { it.timeMs in part.startMs..part.endMs }, activities)
+                trips += TripEntity(startMs = part.startMs, endMs = part.endMs, distanceM = distanceM, mode = mode.name)
             }
         }
         keptTrips.forEach { t -> corrected[t.id]?.let { if (it != t) db.trips().update(it) } }

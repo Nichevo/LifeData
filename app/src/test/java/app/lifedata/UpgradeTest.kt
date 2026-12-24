@@ -20,6 +20,24 @@ import kotlin.test.assertEquals
 class UpgradeTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
 
+    /** Takes out what version 12 added: time with GPS on, and what you've said about journeys and trips away. */
+    private fun withoutVersion12(old: SQLiteDatabase) = listOf("gps_on", "journey_marks", "away_edits").forEach { old.execSQL("DROP TABLE $it") }
+
+    @Test fun `version 11 data opens with its trips as they were`() = runBlocking {
+        val name = "upgrade11.db"
+        val trip = TripEntity(7, 100, 200, 1500.0, "WALKING", "manual", title = "Lunch")
+        AppDatabase.open(context, name).apply { trips().insertAll(listOf(trip)); close() }
+        SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
+            withoutVersion12(old)
+            old.version = 11
+        }
+        val db = AppDatabase.open(context, name)
+        assertEquals(listOf(trip), db.trips().allNow())
+        assertEquals(emptyList(), db.gpsOn().since(0))
+        assertEquals(emptyList(), db.journeyMarks().allNow())
+        db.close()
+    }
+
     /** Takes out what version 11 added: the pauses in a joined trip, and whether a place's name is fine. */
     private fun withoutVersion11(old: SQLiteDatabase) {
         old.execSQL("DROP TABLE trips")
@@ -36,7 +54,7 @@ class UpgradeTest {
         val name = "upgrade10.db"
         AppDatabase.open(context, name).apply { visits().allNow(); close() }
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
-            withoutVersion11(old)
+            withoutVersion12(old); withoutVersion11(old)
             old.version = 10
         }
         val db = AppDatabase.open(context, name)
@@ -61,7 +79,7 @@ class UpgradeTest {
         val name = "upgrade9.db"
         AppDatabase.open(context, name).apply { visits().allNow(); close() }
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
-            withoutVersion11(old); withoutVersion10(old)
+            withoutVersion12(old); withoutVersion11(old); withoutVersion10(old)
             old.version = 9
         }
         val db = AppDatabase.open(context, name)
@@ -78,7 +96,7 @@ class UpgradeTest {
         AppDatabase.open(context, name).apply { visits().allNow(); close() }
         // Put the tables back to how version 8 had them.
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
-            withoutVersion11(old); withoutVersion10(old)
+            withoutVersion12(old); withoutVersion11(old); withoutVersion10(old)
             old.execSQL("DROP TABLE removed")
             old.execSQL("DROP TABLE visits")
             old.execSQL("CREATE TABLE visits (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, startMs INTEGER NOT NULL, endMs INTEGER NOT NULL, placeId INTEGER NOT NULL, categoryOverrideId INTEGER, source TEXT NOT NULL, locked INTEGER NOT NULL, note TEXT)")

@@ -38,6 +38,7 @@ class LifeDataApp : Application() {
             repo.fixHomeWorkCategories()
             app.lifedata.data.Upgrades.run(this@LifeDataApp, repo)
             repo.trimPoints(app.lifedata.ui.screens.DataPrefs.keepPointsDays(this@LifeDataApp))
+            db.gpsOn().deleteOlderThan(System.currentTimeMillis() - 90 * 86_400_000L)
             // Re-detect the last day on each start so improvements to detection apply to recent data.
             val now = System.currentTimeMillis()
             processor.processWindow(now - 24 * 3_600_000L, now)

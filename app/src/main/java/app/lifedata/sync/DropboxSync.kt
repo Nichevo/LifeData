@@ -103,7 +103,9 @@ class DropboxSync(private val context: Context) {
                 plain.delete()
                 if (!prefs.backupLinked) setAside(c)
                 upload(c, BACKUP_PATH, sealed)
+                prefs.lastBackupBytes = sealed.length()
             }
+            prefs.lastBackupMs = System.currentTimeMillis()
             prefs.backupLinked = true
             runCatching { keepDated(c, today) }
             true
@@ -112,6 +114,8 @@ class DropboxSync(private val context: Context) {
         val msg = "Synced ${rows.size} visits and trips, $gpxDays GPX days" + if (backedUp) ", encrypted backup" else ""
         prefs.lastSyncMs = System.currentTimeMillis()
         prefs.lastSyncResult = msg
+        prefs.syncProblem = null
+        prefs.synced(today)
         msg
     }
 
@@ -161,6 +165,23 @@ class DropboxSync(private val context: Context) {
         val dated = (filesIn(c, DAILY_FOLDER) + filesIn(c, MONTHLY_FOLDER)).filter { it.contentHash == null || it.contentHash != now?.contentHash }
             .distinctBy { it.contentHash ?: it.id }.map { it.toBackup() }
         return listOfNotNull(now?.toBackup(current = true)) + (dated + filesIn(c, OLDER_FOLDER).map { it.toBackup(setAside = true) }).sortedByDescending { it.savedMs }
+    }
+
+    /**
+     * Downloads the latest backup, opens it with [passphrase] and looks inside, the way a new phone
+     * would. Nothing on this phone changes. Throws with the reason if it can't be opened.
+     */
+    fun testBackup(passphrase: String): BackupContents {
+        val latest = backupIn(client()) ?: throw IllegalStateException("there's no backup in Dropbox yet.")
+        return withScratch { plain, sealed ->
+            sealed.outputStream().use { client().files().download(latest.id).download(it) }
+            try {
+                BackupCrypto.decrypt(sealed, plain, passphrase.toCharArray())
+            } catch (e: GeneralSecurityException) {
+                throw IllegalArgumentException("that passphrase doesn't open it.", e)
+            }
+            BackupContents.read(plain, AppDatabase.VERSION)
+        }
     }
 
     /**
