@@ -25,7 +25,7 @@ class BackupContentsTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private lateinit var copy: File
 
-    @Before fun aBackup() = runBlocking {
+    @Before fun aBackup() = runBlocking<Unit> {
         AppDatabase.open(context, "backup.db").apply {
             visits().insertAll(listOf(VisitEntity(1, 10, 20, 5), VisitEntity(2, 30, 40, 6)))
             trips().insertAll(listOf(TripEntity(1, 40, 55, 900.0, "WALKING")))
