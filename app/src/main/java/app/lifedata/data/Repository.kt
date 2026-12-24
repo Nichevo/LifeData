@@ -112,7 +112,7 @@ class Repository(val db: AppDatabase) {
         val list = Recorded.byDay(missed, days, count, first, now)
         val noted = db.gpsOn().firstMs() ?: gpsSince ?: now
         val gps = Recorded.gpsFrom(db.points().phoneTimes(from, noted)) + db.gpsOn().since(from).map { Span(it.startMs, it.endMs) } + listOfNotNull(gpsSince?.let { Span(it, now) })
-        val h = Health(list, Recorded.perDay(gps, days, list.map { it.date }), noted.takeIf { it > maxOf(from, first) }, false)
+        val h = Health(list, Recorded.perDay(gps, days, list.map { it.date }), noted.takeIf { days.startOf(days.date(it)) > maxOf(from, first) }, false)
         val worst = h.worst ?: return h
         val day = Span(days.startOf(worst.date), days.startOf(worst.date.plusDays(1)))
         val off = Covered(db.outages().between(day.startMs, day.endMs).map { Span(it.startMs, it.endMs) })

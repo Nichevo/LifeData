@@ -331,6 +331,8 @@ private fun SleptRow(color: Long, label: String, dates: String, nights: Int) = R
 
 private const val TRACK_POINTS = 80
 private const val NEAR_STAY_M = 150_000.0
+/** A visit this close in time to a trip is where it began or ended. */
+private const val SEAM_MS = 30 * 60_000L
 
 /** The way you went, thinned out. Where no track was kept, a straight line between the places either side. */
 private suspend fun awayRoutes(db: AppDatabase, trip: TripAway): List<Pair<List<Pair<Double, Double>>, Long>> = withContext(Dispatchers.IO) {
@@ -339,12 +341,15 @@ private suspend fun awayRoutes(db: AppDatabase, trip: TripAway): List<Pair<List<
     val visits = db.visits().betweenNow(s.startMs - 86_400_000L, s.endMs + 86_400_000L)
     val ends = visits.sortedBy { it.endMs }
     fun where(placeId: Long?) = places[placeId]?.let { it.lat to it.lon }
-    db.trips().betweenNow(s.startMs, s.endMs).mapNotNull { t ->
+    val trips = db.trips().betweenNow(s.startMs, s.endMs)
+    val flew = trips.any { it.mode == TravelMode.FLYING.name }
+    trips.mapNotNull { t ->
         val track = t.track(db.points().between(t.startMs, t.endMs + 1)).filter { it.accuracyM <= 100f }.map { it.lat to it.lon }
         val line = if (track.size >= 2) track.filterIndexed { i, _ -> i % (track.size / TRACK_POINTS + 1) == 0 || i == track.lastIndex }
-            else listOfNotNull(where(ends.lastOrNull { it.endMs <= t.startMs + 600_000L }?.placeId), where(visits.firstOrNull { it.startMs >= t.endMs - 600_000L }?.placeId))
-        // Flying there and back would shrink the trip itself to a dot.
-        val within = t.mode != TravelMode.FLYING.name || listOf(line.firstOrNull(), line.lastOrNull()).all { p -> p != null && trip.slept.any { Geo.distanceM(it.lat, it.lon, p.first, p.second) <= NEAR_STAY_M } }
+            else listOfNotNull(where(ends.lastOrNull { it.endMs <= t.startMs + SEAM_MS }?.takeIf { it.endMs >= t.startMs - SEAM_MS }?.placeId),
+                where(visits.firstOrNull { it.startMs >= t.endMs - SEAM_MS }?.takeIf { it.startMs <= t.endMs + SEAM_MS }?.placeId))
+        // The flights there and back, and the way to the airport, would shrink the trip itself to a dot.
+        val within = !flew || listOf(line.firstOrNull(), line.lastOrNull()).all { p -> p != null && trip.slept.any { Geo.distanceM(it.lat, it.lon, p.first, p.second) <= NEAR_STAY_M } }
         if (line.size < 2 || !within) null else line to modeColor(modeOf(t.mode))
     }
 }

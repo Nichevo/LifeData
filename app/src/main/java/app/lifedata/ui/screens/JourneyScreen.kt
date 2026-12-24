@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -153,6 +155,7 @@ internal suspend fun journeyTracks(db: AppDatabase, j: Journey): List<Pair<List<
 }
 
 /** The whole way from one place to another: on one map, with moving and waiting apart, and leg by leg. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun JourneyScreen(vm: MainViewModel, startMs: Long, onTrip: (Long, Long) -> Unit, onBack: () -> Unit) {
     val places by vm.places.collectAsState()
@@ -197,7 +200,7 @@ fun JourneyScreen(vm: MainViewModel, startMs: Long, onTrip: (Long, Long) -> Unit
                 else LegRow(null, "Waiting", listOfNotNull(places.firstOrNull { it.id == wait!!.placeId }?.name, clocks(wait!!.span)).joinToString("\n"), Fmt.duration(wait.span.ms), onClick = null, bold = true)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val changes = journey.legs.zipWithNext { a, b ->
                 val where = journey.waits.firstOrNull { it.span.startMs >= a.span.endMs - 90_000L && it.span.endMs <= b.span.startMs + 90_000L }?.placeId?.let { id -> places.firstOrNull { it.id == id }?.name }
                 "Between ${modeName(a.mode).lowercase()} and ${modeName(b.mode).lowercase()}, ${Fmt.clock(b.span.startMs, vm.zoneAt(b.span.startMs))}" + (where?.let { " at $it" } ?: "") to

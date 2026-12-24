@@ -77,5 +77,6 @@ class RecordingHealthTest {
         val h = assertNotNull(repo.health(days, stopped = false, gpsSince = t(2, 11), now = t(2, 12)))
         assertEquals(listOf(30L, 60L, 60L), h.gpsMs.map { it / 60_000 })
         assertEquals(t(1, 10), h.gpsEstimatedUntil)
+        assertNull(repo.health(days, stopped = false, gpsSince = null, count = 2, now = t(2, 12))!!.gpsEstimatedUntil, "every day shown was noted")
     }
 }
