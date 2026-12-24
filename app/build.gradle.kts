@@ -70,6 +70,20 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// The Android that Robolectric tests against (sdk 34). Left to itself it's fetched again for every
+// build, outside Gradle's cache, and the tests fail whenever that download is refused. The version
+// goes with Robolectric's own: see its DefaultSdkProvider when updating.
+val robolectricAndroid: Configuration by configurations.creating { isTransitive = false }
+val robolectricFiles by tasks.registering(Sync::class) {
+    from(robolectricAndroid)
+    into(layout.buildDirectory.dir("robolectric-android"))
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(robolectricFiles)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric-android").get().asFile.path)
+}
+
 dependencies {
     implementation("app.lifedata:core:0.1.0")
 
@@ -107,4 +121,5 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("org.robolectric:robolectric:4.14.1")
+    robolectricAndroid("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
 }
