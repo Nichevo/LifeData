@@ -45,7 +45,6 @@ import app.lifedata.ui.PeriodStepper
 import app.lifedata.ui.barsAround
 import app.lifedata.ui.historyCount
 import app.lifedata.ui.names
-import java.time.Instant
 import java.time.LocalDate
 
 @Composable
@@ -61,11 +60,12 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
     val date = lookingAt?.let(LocalDate::ofEpochDay) ?: today
     fun show(d: LocalDate) { lookingAt = d.toEpochDay().takeIf { d != today } }
     val names = rollups.names(period, date, today)
-    val earliest = remember(entries) { entries.minOfOrNull { it.startMs }?.let { Instant.ofEpochMilli(it).atZone(vm.zone).toLocalDate() } }
+    val firstMs = remember(entries) { entries.minOfOrNull { it.startMs } }
+    val earliest = firstMs?.let(rollups.days::date)
     val range = rollups.rangeContaining(date, period)
     val totals = rollups.totals(entries, date, period, upToMs = now)
     val sum = totals.sumOf { it.ms }.coerceAtLeast(1)
-    val days = ((minOf(now, range.endMs(vm.zone)) - range.startMs(vm.zone)) / 86_400_000.0).coerceAtLeast(1.0)
+    val days = ((minOf(now, range.endMs(rollups.days)) - range.startMs(rollups.days)) / 86_400_000.0).coerceAtLeast(1.0)
     val tree by vm.tree.collectAsState()
     val bars = rollups.barsAround(entries.filter { tree.isWithin(it.categoryId, selectedCat) }, date, today, period)
     val selected = tree.byId[selectedCat]
@@ -106,7 +106,7 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
         Card(Modifier.padding(top = 12.dp)) {
             Column(Modifier.padding(14.dp)) {
                 HistoryChart("${selected?.name ?: ""} per ${period.name.lowercase()}, last ${historyCount(period)}", bars, date, today, period, rollups,
-                    Fmt.color(selected?.colorArgb ?: 0xFF9AA0A6), onPick = ::show)
+                    Fmt.color(selected?.colorArgb ?: 0xFF9AA0A6), firstMs, onPick = ::show)
                 Text("Tap a bar to jump to that ${period.name.lowercase()}", Modifier.padding(top = 4.dp), color = Quiet, fontSize = 12.sp)
             }
         }

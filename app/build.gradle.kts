@@ -70,6 +70,26 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// The Android that Robolectric tests against (sdk 34), and the newest one it knows (35), which it
+// always opens as well. Left to itself it fetches them again for every build, outside Gradle's cache,
+// and the tests fail whenever that's refused. The versions go with Robolectric's own: see its
+// DefaultSdkProvider when updating. One configuration each, or Gradle would only keep the newer.
+val robolectricAndroid = listOf("14-robolectric-10818077-i7", "15-robolectric-12650502-i7").map { version ->
+    configurations.create("robolectricAndroid" + version.substringBefore('-')) {
+        isTransitive = false
+        dependencies.add(project.dependencies.create("org.robolectric:android-all-instrumented:$version"))
+    }
+}
+val robolectricFiles by tasks.registering(Sync::class) {
+    from(robolectricAndroid)
+    into(layout.buildDirectory.dir("robolectric-android"))
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(robolectricFiles)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric-android").get().asFile.path)
+}
+
 dependencies {
     implementation("app.lifedata:core:0.1.0")
 

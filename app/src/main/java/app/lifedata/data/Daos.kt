@@ -16,10 +16,12 @@ interface PointDao {
     suspend fun between(from: Long, to: Long): List<PointEntity>
     @Query("SELECT * FROM points WHERE timeMs >= :from AND timeMs < :to ORDER BY timeMs")
     fun betweenFlow(from: Long, to: Long): Flow<List<PointEntity>>
-    @Query("SELECT * FROM points ORDER BY timeMs DESC LIMIT 1")
+    /** The phone's own latest fix. Points that came with a car trip say nothing about the recorder. */
+    @Query("SELECT * FROM points WHERE source = 'phone' ORDER BY timeMs DESC LIMIT 1")
     fun latest(): Flow<PointEntity?>
-    @Query("SELECT COUNT(*) FROM points WHERE timeMs >= :from")
+    @Query("SELECT COUNT(*) FROM points WHERE source = 'phone' AND timeMs >= :from")
     fun countSince(from: Long): Flow<Int>
+    @Query("SELECT MIN(timeMs) FROM points") suspend fun firstMs(): Long?
     @Query("DELETE FROM points WHERE timeMs >= :from AND timeMs < :to")
     suspend fun deleteBetween(from: Long, to: Long)
     @Query("DELETE FROM points WHERE timeMs < :before AND source = 'phone'")
@@ -43,8 +45,9 @@ interface PlaceDao {
     @Query("SELECT * FROM places") suspend fun allNow(): List<PlaceEntity>
     @Query("SELECT * FROM places WHERE id = :id") fun byId(id: Long): Flow<PlaceEntity?>
     @Query("SELECT * FROM places WHERE id = :id") suspend fun byIdNow(id: Long): PlaceEntity?
-    @Query("SELECT * FROM places WHERE name LIKE 'Place near %' OR osmType IS NULL OR country IS NULL ORDER BY id DESC LIMIT 200") suspend fun needingNames(): List<PlaceEntity>
-    @Query("SELECT * FROM places WHERE zone IS NULL AND isPrivate = 0 LIMIT 500") suspend fun needingZones(): List<PlaceEntity>
+    /** Never a private place: looking one up would send where it is to the map service. */
+    @Query("SELECT * FROM places WHERE isPrivate = 0 AND (name LIKE 'Place near %' OR osmType IS NULL OR country IS NULL) ORDER BY id DESC LIMIT 200") suspend fun needingNames(): List<PlaceEntity>
+    @Query("SELECT * FROM places WHERE zone IS NULL ORDER BY isPrivate LIMIT 500") suspend fun needingZones(): List<PlaceEntity>
     @Query("UPDATE places SET zone = :zone WHERE id = :id") suspend fun setZone(id: Long, zone: String)
     @Insert suspend fun insert(p: PlaceEntity): Long
     @Update suspend fun update(p: PlaceEntity)

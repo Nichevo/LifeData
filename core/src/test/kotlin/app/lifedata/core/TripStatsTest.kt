@@ -45,4 +45,13 @@ class TripStatsTest {
         assertEquals(null, s.gainM)
         assertTrue(s.elevation.isEmpty())
     }
+
+    @Test fun aLongSilenceCountsWhenYouCoveredGround() {
+        // GPS lost for 20 minutes in the middle of a drive at 60 km/h.
+        fun drive(gap: Boolean) = (0..240).filter { !gap || it !in 81..159 }
+            .map { TrackPoint(start + it * 15_000L, -36.85 + it * 250 * degPerM, 174.76, 8f, null, null) }
+        val s = TripStats.of(drive(gap = true), start, start + 240 * 15_000L)
+        assertEquals(60.0, s.movingSpeedKmh, 1.0)
+        assertTrue(s.splits.all { it.ms in 55_000L..65_000L }, s.splits.toString())
+    }
 }

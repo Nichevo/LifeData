@@ -7,6 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.withTransaction
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import java.io.OutputStream
 
 @Database(
     entities = [PointEntity::class, CategoryEntity::class, PlaceEntity::class, VisitEntity::class, TripEntity::class, ActivityEntity::class, GoalEntity::class, RemovedEntity::class, OutageEntity::class],
@@ -26,7 +27,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         const val NAME = "lifedata.db"
-        const val VERSION = 10
+        const val VERSION = 11
         fun create(context: Context): AppDatabase {
             app.lifedata.sync.RestoreFiles.applyPending(context.getDatabasePath(NAME))
             return open(context, NAME)
@@ -34,7 +35,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun open(context: Context, name: String): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                 .build()
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -96,12 +97,18 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_outages_startMs` ON `outages` (`startMs`)")
             }
         }
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE places ADD COLUMN nameOk INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE trips ADD COLUMN pauses TEXT")
+            }
+        }
     }
 }
 
-/** The whole database as one file. Nothing can be written while it's read, so the copy is never half of a change. */
-suspend fun AppDatabase.copyBytes(context: Context): ByteArray {
+/** Copies the whole database [to] one file. Nothing can be written while it's read, so the copy is never half of a change. */
+suspend fun AppDatabase.copyTo(context: Context, to: OutputStream): Long {
     // Fold the write-ahead log into the main file first, so one file is a complete copy.
     openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }
-    return withTransaction { context.getDatabasePath(AppDatabase.NAME).readBytes() }
+    return withTransaction { context.getDatabasePath(AppDatabase.NAME).inputStream().use { it.copyTo(to) } }
 }

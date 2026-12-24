@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lifedata.LifeDataApp
 import app.lifedata.core.ChartPoint
+import app.lifedata.core.Pauses
 import app.lifedata.core.TrackPoint
 import app.lifedata.core.TripStats
 import app.lifedata.core.TripStatsResult
@@ -68,6 +69,7 @@ private val Earth = Color(0xFF8A6D3B)
 fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () -> Unit) {
     val context = LocalContext.current
     val db = remember { (context.applicationContext as LifeDataApp).db }
+    val places by vm.places.collectAsState()
     val trip by remember(startMs) { db.trips().starting(startMs) }.collectAsState(initial = null)
     // The trip can grow when you join it to the next one, so follow its saved end time.
     val endMs = trip?.endMs ?: routeEndMs
@@ -149,6 +151,10 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
                 ) { Text("Join with the next trip (${modeName(modeOf(nt.mode)).lowercase()}, after a ${Fmt.duration(gap)} stop)") }
             }
             joinMsg?.let { Text(it, color = Quiet, fontSize = 12.sp) }
+            // What you'd written at the stops this trip was joined across.
+            Pauses.decode(trip?.pauses).filter { it.note != null }.forEach { p ->
+                Text("Pause at ${places.firstOrNull { it.id == p.placeId }?.name ?: "a stop"}, ${Fmt.clock(p.startMs, leftIn)}: “${p.note}”", Modifier.padding(top = 6.dp), color = Ink, fontSize = 13.sp)
+            }
             if (trip?.source == "manual") {
                 TextButton(onClick = { trip?.let { t -> vm.undoTrip(t, onBack) } }) { Text("Undo my changes (join or type) and re-detect this trip") }
                 tripMessage?.let { Text(it, color = Ink, fontSize = 13.sp) }

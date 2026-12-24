@@ -1,17 +1,21 @@
 package app.lifedata.ui
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.lifedata.LifeDataApp
 import app.lifedata.core.CategoryTree
+import app.lifedata.core.LocalDays
 import app.lifedata.core.Rollups
 import app.lifedata.core.TimeEntry
 import app.lifedata.data.Gap
 import app.lifedata.data.LookList
 import app.lifedata.data.PlaceEntity
+import app.lifedata.data.TimeSpent
 import app.lifedata.data.TripEntity
 import app.lifedata.data.VisitEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -27,7 +32,6 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.delay
 import app.lifedata.tracking.TrackingPrefs
 import app.lifedata.tracking.TrackingService
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,13 +43,14 @@ data class DayRecord(val visits: List<VisitEntity>, val trips: List<TripEntity>,
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LifeDataApp
     val repo = app.repo
-    val zone: ZoneId = ZoneId.systemDefault()
+    /** The phone's time zone now. It can change while the app is open, on a trip overseas. */
+    val zone: ZoneId get() = ZoneId.systemDefault()
 
     val tree: StateFlow<CategoryTree> = repo.tree.stateIn(viewModelScope, SharingStarted.Eagerly, CategoryTree(CategoryTree.DEFAULTS))
     /** Ticks once a minute so the visit you're in right now keeps counting up on screen. */
     private val clock = flow { while (true) { emit(System.currentTimeMillis()); delay(60_000) } }
 
-    private fun stillNow() = TrackingPrefs(app).let { it.enabled && it.mode == TrackingService.MODE_STILL }
+    private fun stillNow() = TrackingPrefs(app).let { it.enabled && it.mode == TrackingService.MODE_STILL && it.locationOffMs == 0L }
 
     val entries: StateFlow<List<TimeEntry>> = combine(repo.timeEntries, clock) { list, now ->
         val last = list.maxByOrNull { it.endMs }
@@ -56,19 +61,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val trips: StateFlow<List<app.lifedata.core.TripInfo>> = repo.trips.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val goals: StateFlow<List<app.lifedata.core.Goal>> = repo.goals.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val latestPoint = app.db.points().latest().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    /** Where each day begins and ends, by the clocks where you were. */
+    val days: StateFlow<LocalDays> = combine(app.db.visits().all(), repo.places, clock) { v, p, _ -> TimeSpent.days(v, p, zone) }
+        .distinctUntilChanged().flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, LocalDays(zone))
     private val today = MutableStateFlow(LocalDate.now(zone))
     @OptIn(ExperimentalCoroutinesApi::class)
-    val pointsToday = today.flatMapLatest { app.db.points().countSince(startOf(it)) }
+    val pointsToday = combine(today, days) { d, z -> z.startOf(d) }.flatMapLatest { app.db.points().countSince(it) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
-    val rollups: StateFlow<Rollups> = tree.map { Rollups(it, zone) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, Rollups(CategoryTree(CategoryTree.DEFAULTS), zone))
+    val rollups: StateFlow<Rollups> = combine(tree, days) { t, d -> Rollups(t, d) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, Rollups(CategoryTree(CategoryTree.DEFAULTS), LocalDays(zone)))
+
+    /** App lock. Kept here, or turning the phone would lock it again. */
+    val unlocked = MutableStateFlow(false)
+    val everUnlocked = MutableStateFlow(false)
+    /** When you last left the app, on the clock that no one can set. */
+    var leftAtMs = 0L
+    fun unlock() { everUnlocked.value = true; unlocked.value = true }
+
+    /** What a widget or notification you tapped asked for, until it's shown. */
+    data class Asked(val screen: String, val visitAction: String?)
+    val asked = MutableStateFlow<Asked?>(null)
 
     /** Set by the "Now" widget's buttons: "fix" or "note" for the visit you're in. */
     val visitAction = MutableStateFlow<String?>(null)
 
     /** The day shown on Today and Timeline. */
     val day = MutableStateFlow(today.value)
+
+    /** The first moment of the day shown and of the next one. */
+    private val shown = combine(day, days) { d, z -> z.startOf(d) to z.startOf(d.plusDays(1)) }.distinctUntilChanged()
 
     init { viewModelScope.launch { clock.collect { rollDay() } } }
 
@@ -81,8 +103,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val dayVisits: StateFlow<List<VisitEntity>> = day.flatMapLatest { d ->
-        combine(app.db.visits().between(startOf(d), startOf(d.plusDays(1))), app.db.visits().lastEnd(), app.db.trips().lastStart(), clock) { vs, lastEnd, lastTrip, now ->
+    val dayVisits: StateFlow<List<VisitEntity>> = shown.flatMapLatest { (from, to) ->
+        combine(app.db.visits().between(from, to), app.db.visits().lastEnd(), app.db.trips().lastStart(), clock) { vs, lastEnd, lastTrip, now ->
             // Only the very latest visit can still be going on, whichever day it's looked at from.
             val last = vs.maxByOrNull { it.endMs }
             if (last == null || last.endMs != lastEnd || (lastTrip ?: 0) >= last.endMs || !stillNow() || now <= last.endMs || now - last.endMs > 24 * 3_600_000L) vs
@@ -91,19 +113,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val dayTrips: StateFlow<List<TripEntity>> = day.flatMapLatest { d ->
-        app.db.trips().between(startOf(d), startOf(d.plusDays(1)))
+    val dayTrips: StateFlow<List<TripEntity>> = shown.flatMapLatest { (from, to) ->
+        app.db.trips().between(from, to)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Off, or on the move with nothing heard for an hour: time since the last visit is then missing, not still under way. */
     private fun recordingStopped(now: Long) = TrackingPrefs(app).let { p ->
-        !p.enabled || (p.mode == TrackingService.MODE_MOVING && now - (latestPoint.value?.timeMs ?: 0) > 3_600_000L)
+        !p.enabled || p.locationOffMs > 0 || (p.mode == TrackingService.MODE_MOVING && now - (latestPoint.value?.timeMs ?: 0) > 3_600_000L)
     }
 
     /** Time on the day shown that nothing was recorded for. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val dayGaps: StateFlow<List<Gap>> = day.flatMapLatest { d ->
-        val from = startOf(d); val to = startOf(d.plusDays(1))
+    val dayGaps: StateFlow<List<Gap>> = shown.flatMapLatest { (from, to) ->
         combine(app.db.visits().between(from, to), app.db.trips().between(from, to), app.db.visits().lastEnd(), clock) { _, _, _, now -> now }
             .mapLatest { repo.gaps(from, to, recordingStopped(it), it) }
     }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -112,17 +133,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Needs a look ---------------------------------------------------------------------------
 
-    private val lookPrefs = app.getSharedPreferences("needsALook", android.content.Context.MODE_PRIVATE)
-    private val named = MutableStateFlow(lookPrefs.getStringSet("named", null).orEmpty().mapNotNull { it.toLongOrNull() }.toSet())
+    fun nameIsFine(placeId: Long) = io { repo.nameIsFine(placeId) }
 
-    /** A place's name is fine as it is, so don't bring it up again. */
-    fun nameIsFine(placeId: Long) {
-        named.value += placeId
-        lookPrefs.edit().putStringSet("named", named.value.map { it.toString() }.toSet()).apply()
-    }
-
-    val needsALook: StateFlow<LookList> = combine(repo.places, repo.timeEntries, app.db.trips().all(), named, tree) { p, e, t, n, c ->
-        LookList.of(p, e, t, n, c, System.currentTimeMillis())
+    val needsALook: StateFlow<LookList> = combine(repo.places, repo.timeEntries, app.db.trips().all(), tree) { p, e, t, c ->
+        LookList.of(p, e, t, c, System.currentTimeMillis())
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LookList.EMPTY)
 
     fun visitsForPlace(placeId: Long): Flow<List<VisitEntity>> = app.db.visits().forPlace(placeId)
@@ -142,12 +156,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return if (d == LocalDate.now(zone)) app.db.points().latest().first()?.let { it.lat to it.lon } else null
     }
 
-    fun startOf(d: LocalDate) = d.atStartOfDay(zone).toInstant().toEpochMilli()
+    fun startOf(d: LocalDate) = days.value.startOf(d)
+    /** The clocks where you were at the time. */
+    fun zoneAt(ms: Long): ZoneId = days.value.zoneAt(ms)
 
     fun categoryOf(v: VisitEntity): Long =
         v.categoryOverrideId ?: places.value.firstOrNull { it.id == v.placeId }?.categoryId ?: CategoryTree.OTHER_ID
 
-    fun io(block: suspend () -> Unit) { viewModelScope.launch(Dispatchers.IO) { block() } }
+    /** Something you asked for that didn't work, to be told about. */
+    val problem = MutableStateFlow<String?>(null)
+
+    /** Runs [block] off the main thread. If it fails you're told, instead of the app closing. */
+    fun io(block: suspend () -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try { block() } catch (e: CancellationException) { throw e } catch (e: Throwable) {
+                Log.w("LifeData", "Failed", e)
+                problem.value = "That didn't work: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+    }
 
     /** Re-run detection for the shown day (e.g. after the recorder was off). */
     fun reprocessDay() = io {
@@ -174,7 +201,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val dayPoints = day.flatMapLatest { d -> app.db.points().betweenFlow(startOf(d), startOf(d.plusDays(1))) }
+    val dayPoints = shown.flatMapLatest { (from, to) -> app.db.points().betweenFlow(from, to) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val importStatus = MutableStateFlow<String?>(null)

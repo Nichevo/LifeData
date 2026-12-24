@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedTextField
@@ -20,6 +21,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,7 +37,10 @@ import app.lifedata.core.Geo
 import app.lifedata.core.Span
 import app.lifedata.core.VisitTimes
 import app.lifedata.data.PlaceEntity
+import app.lifedata.ui.DayMap
 import app.lifedata.ui.Fmt
+import app.lifedata.ui.MainViewModel
+import app.lifedata.ui.MapPin
 import app.lifedata.ui.Quiet
 import java.time.Instant
 import java.time.LocalTime
@@ -101,13 +107,16 @@ fun SplitDialog(startMs: Long, endMs: Long, zone: ZoneId, onSplit: (Long) -> Uni
     )
 }
 
-/** Pick a known place, nearest to [nearLat]/[nearLon] first, with a search box. */
+/** Pick a known place, nearest to [nearLat]/[nearLon] first, with a search box. With [onNew], a new one can be put on the map instead. */
 @Composable
 fun PlacePickerDialog(
     title: String, places: List<PlaceEntity>, nearLat: Double?, nearLon: Double?,
+    onNew: ((name: String, lat: Double, lon: Double) -> Unit)? = null,
     onPick: (PlaceEntity) -> Unit, onDismiss: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    var adding by remember { mutableStateOf(false) }
+    if (adding && onNew != null) return NewPlaceDialog(query.trim(), nearLat, nearLon, onNew, onDismiss)
     fun dist(p: PlaceEntity) = if (nearLat == null || nearLon == null) 0.0 else Geo.distanceM(p.lat, p.lon, nearLat, nearLon)
     val shown = places
         .filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
@@ -133,7 +142,51 @@ fun PlacePickerDialog(
                 }
             }
         },
-        confirmButton = {},
+        confirmButton = { if (onNew != null) TextButton(onClick = { adding = true }) { Text("A new place…") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Names a place LifeData doesn't know yet and puts it on the map, starting from [nearLat]/[nearLon]. */
+@Composable
+private fun NewPlaceDialog(typed: String, nearLat: Double?, nearLon: Double?, onAdd: (String, Double, Double) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf(typed) }
+    var spot by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    val near = if (nearLat != null && nearLon != null) nearLat to nearLon else null
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("A new place") },
+        text = {
+            Column {
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text(if (spot == null) "Move the map and tap where it is." else "Tap again to move it.", Modifier.padding(vertical = 8.dp), color = Quiet, fontSize = 13.sp)
+                DayMap(
+                    route = emptyList(),
+                    // Grey until you've tapped: that's only where the map starts.
+                    pins = listOfNotNull(spot?.let { MapPin(it.first, it.second, 0xFF3B6FD8, highlight = true) } ?: near?.let { MapPin(it.first, it.second, 0xFF9AA0A6) }),
+                    modifier = Modifier.fillMaxWidth().height(280.dp).clip(RoundedCornerShape(12.dp)),
+                    onTap = { lat, lon -> spot = lat to lon },
+                )
+            }
+        },
+        confirmButton = { TextButton(enabled = name.isNotBlank() && spot != null, onClick = { spot?.let { onAdd(name.trim(), it.first, it.second) } }) { Text("Add") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Asked before two places become one, because nothing can take them apart again. */
+@Composable
+fun MergeDialog(vm: MainViewModel, from: PlaceEntity, into: PlaceEntity, onClose: () -> Unit) {
+    val visits by remember(from.id) { vm.visitsForPlace(from.id) }.collectAsState(initial = null)
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Merge into ${into.name}?") },
+        text = {
+            val n = visits?.size
+            Text("${when (n) { null -> "The visits"; 1 -> "The one visit"; else -> "All $n visits" }} to ${from.name} will move to ${into.name}, and ${from.name} will be removed. " +
+                "New visits there will count as ${into.name}. This can't be undone.")
+        },
+        confirmButton = { TextButton(onClick = { vm.io { vm.repo.mergePlaces(from, into) }; onClose() }) { Text("Merge") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
     )
 }

@@ -1,8 +1,6 @@
 package app.lifedata.core
 
 import java.time.DayOfWeek
-import java.time.Instant
-import java.time.ZoneId
 
 /** One time you made a journey you repeat. */
 data class RouteRun(val startMs: Long, val endMs: Long, val distanceM: Double, val mode: TravelMode) {
@@ -10,7 +8,7 @@ data class RouteRun(val startMs: Long, val endMs: Long, val distanceM: Double, v
 }
 
 /** A journey you repeat, from one place to another. Oldest run first. */
-data class Route(val fromId: Long, val toId: Long, val runs: List<RouteRun>, private val zone: ZoneId) {
+data class Route(val fromId: Long, val toId: Long, val runs: List<RouteRun>, private val days: LocalDays) {
     private val times = runs.map { it.ms }.sorted()
     /** The middle time, so one bad day doesn't shift it. */
     val usualMs: Long = times[times.size / 2]
@@ -22,10 +20,10 @@ data class Route(val fromId: Long, val toId: Long, val runs: List<RouteRun>, pri
     private fun usual(some: List<RouteRun>) = some.map { it.ms }.sorted().let { it[it.size / 2] }
 
     /** Usual time by the half hour you left in (minutes since midnight), where there are enough runs to say. */
-    val byDeparture: List<Pair<Int, Long>> = runs.groupBy { r -> Instant.ofEpochMilli(r.startMs).atZone(zone).let { (it.hour * 60 + it.minute) / 30 * 30 } }
+    val byDeparture: List<Pair<Int, Long>> = runs.groupBy { r -> days.at(r.startMs).let { (it.hour * 60 + it.minute) / 30 * 30 } }
         .filterValues { it.size >= MIN_GROUP }.map { (k, v) -> k to usual(v) }.sortedBy { it.first }
 
-    val byWeekday: Map<DayOfWeek, Long> = runs.groupBy { Instant.ofEpochMilli(it.startMs).atZone(zone).dayOfWeek }
+    val byWeekday: Map<DayOfWeek, Long> = runs.groupBy { days.at(it.startMs).dayOfWeek }
         .filterValues { it.size >= MIN_GROUP }.mapValues { usual(it.value) }
 
     private companion object { const val MIN_GROUP = 2 }
@@ -37,7 +35,7 @@ object Routes {
     const val MIN_RUNS = 4
 
     /** [visits] with a place and [trips], newest [sinceMs] onwards. Most repeated first. */
-    fun of(visits: List<TimeEntry>, trips: List<TripInfo>, sinceMs: Long, zone: ZoneId): List<Route> {
+    fun of(visits: List<TimeEntry>, trips: List<TripInfo>, sinceMs: Long, days: LocalDays): List<Route> {
         val stays = visits.filter { it.placeId != null }.sortedBy { it.startMs }
         val ends = stays.sortedBy { it.endMs }
         return trips.filter { it.startMs >= sinceMs && it.endMs > it.startMs }.mapNotNull { t ->
@@ -45,7 +43,7 @@ object Routes {
             val to = nearest(stays, t.endMs) { it.startMs } ?: return@mapNotNull null
             if (from.placeId == to.placeId) null else (from.placeId!! to to.placeId!!) to RouteRun(t.startMs, t.endMs, t.distanceM, t.mode)
         }.groupBy({ it.first }, { it.second }).filterValues { it.size >= MIN_RUNS }
-            .map { (k, v) -> Route(k.first, k.second, v.sortedBy { it.startMs }, zone) }.sortedByDescending { it.runs.size }
+            .map { (k, v) -> Route(k.first, k.second, v.sortedBy { it.startMs }, days) }.sortedByDescending { it.runs.size }
     }
 
     private fun nearest(sorted: List<TimeEntry>, at: Long, key: (TimeEntry) -> Long): TimeEntry? {

@@ -1,9 +1,7 @@
 package app.lifedata.core
 
 import java.time.DayOfWeek
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 
 enum class Period { DAY, WEEK, MONTH, YEAR }
@@ -12,8 +10,8 @@ enum class Period { DAY, WEEK, MONTH, YEAR }
 data class TimeEntry(val startMs: Long, val endMs: Long, val categoryId: Long, val placeId: Long?)
 
 data class PeriodRange(val start: LocalDate, val endExclusive: LocalDate) {
-    fun startMs(zone: ZoneId) = start.atStartOfDay(zone).toInstant().toEpochMilli()
-    fun endMs(zone: ZoneId) = endExclusive.atStartOfDay(zone).toInstant().toEpochMilli()
+    fun startMs(days: LocalDays) = days.startOf(start)
+    fun endMs(days: LocalDays) = days.startOf(endExclusive)
 }
 
 data class CategoryTotal(
@@ -40,7 +38,7 @@ data class Drill(val groups: List<CategoryTotal>, val places: List<DrillPlace>, 
  */
 class Rollups(
     private val tree: CategoryTree,
-    private val zone: ZoneId,
+    val days: LocalDays,
     private val weekStart: DayOfWeek = DayOfWeek.MONDAY,
 ) {
     fun rangeContaining(date: LocalDate, period: Period): PeriodRange = when (period) {
@@ -70,8 +68,8 @@ class Rollups(
 
     /** Milliseconds of [entry] that fall inside [range]. Entries crossing a boundary are split. */
     fun overlapMs(entry: TimeEntry, range: PeriodRange): Long {
-        val s = maxOf(entry.startMs, range.startMs(zone))
-        val e = minOf(entry.endMs, range.endMs(zone))
+        val s = maxOf(entry.startMs, range.startMs(days))
+        val e = minOf(entry.endMs, range.endMs(days))
         return (e - s).coerceAtLeast(0)
     }
 
@@ -91,17 +89,17 @@ class Rollups(
     ): List<CategoryTotal> {
         val cur = rangeContaining(date, period)
         val prev = previous(cur, period)
-        val curEnd = upToMs?.coerceAtMost(cur.endMs(zone)) ?: cur.endMs(zone)
-        val elapsed = curEnd - cur.startMs(zone)
-        val prevEnd = if (curEnd == cur.endMs(zone)) prev.endMs(zone) else (prev.startMs(zone) + elapsed).coerceAtMost(prev.endMs(zone))
+        val curEnd = upToMs?.coerceAtMost(cur.endMs(days)) ?: cur.endMs(days)
+        val elapsed = curEnd - cur.startMs(days)
+        val prevEnd = if (curEnd == cur.endMs(days)) prev.endMs(days) else (prev.startMs(days) + elapsed).coerceAtMost(prev.endMs(days))
 
         val nodes = if (parentId == null) tree.roots() else tree.childrenOf(parentId)
         return nodes.map { node ->
             val inNode = entries.filter { tree.isWithin(it.categoryId, node.id) }
             CategoryTotal(
                 node,
-                inNode.sumOf { clipMs(it, cur.startMs(zone), curEnd) },
-                inNode.sumOf { clipMs(it, prev.startMs(zone), prevEnd) },
+                inNode.sumOf { clipMs(it, cur.startMs(days), curEnd) },
+                inNode.sumOf { clipMs(it, prev.startMs(days), prevEnd) },
             )
         }.sortedByDescending { it.ms }
     }
@@ -112,7 +110,7 @@ class Rollups(
      */
     fun drill(entries: List<TimeEntry>, date: LocalDate, period: Period, categoryId: Long, upToMs: Long): Drill {
         val r = rangeContaining(date, period)
-        val s = r.startMs(zone); val e = minOf(upToMs, r.endMs(zone))
+        val s = r.startMs(days); val e = minOf(upToMs, r.endMs(days))
         val here = entries.filter { it.categoryId == categoryId && clipMs(it, s, e) > 0 }
         val places = here.filter { it.placeId != null }.groupBy { it.placeId!! }
             .map { (id, v) -> DrillPlace(id, v.sumOf { clipMs(it, s, e) }, v.size) }.sortedByDescending { it.ms }
@@ -123,14 +121,21 @@ class Rollups(
     fun bars(mine: List<TimeEntry>, date: LocalDate, period: Period, count: Int): List<HistoryBar> =
         (count - 1 downTo 0).map { back ->
             val r = rangeContaining(step(date, period, -back.toLong()), period)
-            val s = r.startMs(zone); val e = r.endMs(zone)
+            val s = r.startMs(days); val e = r.endMs(days)
             HistoryBar(r, mine.sumOf { clipMs(it, s, e) }, mine.count { it.startMs in s until e })
         }
 
+    /**
+     * The usual [value] of a period, for the line above the chart: only the finished ones since
+     * recording began ([firstMs]), because an empty bar from before then says nothing. Until one
+     * has finished, it's the one under way.
+     */
+    fun average(bars: List<HistoryBar>, firstMs: Long?, now: Long, value: (HistoryBar) -> Double): Double {
+        val recorded = bars.filter { firstMs != null && it.range.endMs(days) > firstMs && it.range.startMs(days) <= now }
+        val whole = recorded.filter { it.range.startMs(days) >= firstMs!! && it.range.endMs(days) <= now }
+        return (whole.ifEmpty { recorded }).map(value).average().takeIf { !it.isNaN() } ?: 0.0
+    }
+
     private fun clipMs(e: TimeEntry, start: Long, end: Long) =
         (minOf(e.endMs, end) - maxOf(e.startMs, start)).coerceAtLeast(0)
-
-    companion object {
-        fun localDate(ms: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
-    }
 }

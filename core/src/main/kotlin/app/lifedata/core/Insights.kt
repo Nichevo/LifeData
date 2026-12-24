@@ -1,8 +1,9 @@
 package app.lifedata.core
 
 import java.time.DayOfWeek
-import java.time.Instant
-import java.time.ZoneId
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.temporal.TemporalAdjusters
 
 /** All-time numbers for one place. */
 data class PlaceStats(
@@ -20,13 +21,13 @@ data class PlaceStats(
 
 object PlaceStatsCalc {
     /** [visits] are start/end pairs in ms. Returns null when there are none. */
-    fun of(visits: List<Pair<Long, Long>>, zone: ZoneId): PlaceStats? {
+    fun of(visits: List<Pair<Long, Long>>, days: LocalDays): PlaceStats? {
         if (visits.isEmpty()) return null
         val durations = visits.map { (s, e) -> (e - s).coerceAtLeast(0) }
         val total = durations.sum()
-        val byDay = visits.groupBy { Instant.ofEpochMilli(it.first).atZone(zone).dayOfWeek }
+        val byDay = visits.groupBy { days.at(it.first).dayOfWeek }
             .mapValues { (_, v) -> v.sumOf { (s, e) -> e - s } }
-        val arrivalHour = visits.groupingBy { Instant.ofEpochMilli(it.first).atZone(zone).hour }.eachCount()
+        val arrivalHour = visits.groupingBy { days.at(it.first).hour }.eachCount()
             .maxByOrNull { it.value }!!.key
         return PlaceStats(
             totalMs = total,
@@ -111,6 +112,20 @@ object Goals {
 
 /** The words of the Sunday-evening notification. */
 object WeeklySummary {
+    /**
+     * The Monday of the week to sum up now, or null when it isn't time: from Sunday 6 pm, or on Monday
+     * and Tuesday when the phone was off or asleep then. [sentWeek] is the last one sent, as its Monday.
+     */
+    fun due(now: LocalDateTime, sentWeek: String?): LocalDate? {
+        val monday = now.toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val week = when (now.dayOfWeek) {
+            DayOfWeek.SUNDAY -> monday.takeIf { now.hour >= 18 }
+            DayOfWeek.MONDAY, DayOfWeek.TUESDAY -> monday.minusWeeks(1)
+            else -> null
+        }
+        return week?.takeIf { sentWeek == null || it > LocalDate.parse(sentWeek) }
+    }
+
     fun text(totals: List<CategoryTotal>, goals: List<Pair<String, GoalProgress>>, distanceKm: Double, fmt: (Long) -> String): Pair<String, String> {
         val top = totals.filter { it.ms > 0 }.sortedByDescending { it.ms }
         val change = totals.filter { it.ms > 0 || it.previousMs > 0 }.maxByOrNull { kotlin.math.abs(it.deltaMs) }
@@ -118,7 +133,7 @@ object WeeklySummary {
         val title = top.firstOrNull { it.category.id != CategoryTree.DEFAULTS.first().id }?.let { "Your week: ${fmt(it.ms)} at ${it.category.name}" }
             ?: "Your week in LifeData"
         val lines = buildList {
-            change?.let { add("${it.category.name} ${if (it.deltaMs > 0) "up" else "down"} ${fmt(kotlin.math.abs(it.deltaMs))} on last week.") }
+            change?.let { add("${it.category.name} ${if (it.deltaMs > 0) "up" else "down"} ${fmt(kotlin.math.abs(it.deltaMs))} on the week before.") }
             if (goals.isNotEmpty()) add("Goals met: ${goals.count { it.second.met }} of ${goals.size}.")
             if (distanceKm >= 1) add("Travelled %.0f km.".format(distanceKm))
         }

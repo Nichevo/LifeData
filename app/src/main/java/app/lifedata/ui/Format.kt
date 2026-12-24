@@ -28,6 +28,17 @@ object Fmt {
     private val time = DateTimeFormatter.ofPattern("h:mm a")
     fun clock(ms: Long, zone: ZoneId): String = time.format(Instant.ofEpochMilli(ms).atZone(zone)).lowercase()
 
+    /** "today at 3:05 pm", "yesterday at 3:05 pm", "Mon 22 Dec at 3:05 pm" */
+    fun dayAndClock(ms: Long, zone: ZoneId, now: Long = System.currentTimeMillis()): String {
+        val day = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        return when (day) {
+            today -> "today"
+            today.minusDays(1) -> "yesterday"
+            else -> DateTimeFormatter.ofPattern(if (day.year == today.year) "EEE d MMM" else "d MMM yyyy").format(day)
+        } + " at " + clock(ms, zone)
+    }
+
     /** The zone a place's clocks keep, or null when they showed the same as this phone's do. */
     fun placeZone(name: String?, atMs: Long, phone: ZoneId): ZoneId? = name?.let { runCatching { ZoneId.of(it) }.getOrNull() }
         ?.takeIf { Instant.ofEpochMilli(atMs).let { at -> it.rules.getOffset(at) != phone.rules.getOffset(at) } }

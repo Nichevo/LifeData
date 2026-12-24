@@ -1,15 +1,28 @@
 package app.lifedata.ui
 
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import app.lifedata.sync.DropboxSync
@@ -51,8 +64,6 @@ import app.lifedata.tracking.TrackingService
 
 class MainActivity : FragmentActivity() {
     private val vm: MainViewModel by viewModels()
-    private var unlocked by mutableStateOf(false)
-    private var lastPausedMs = 0L
 
     override fun onResume() {
         super.onResume()
@@ -61,8 +72,8 @@ class MainActivity : FragmentActivity() {
         // If Android stopped the recorder and refused to restart it in the background, start it now.
         if (TrackingPrefs(this).enabled && !TrackingService.running) TrackingService.start(this)
         // Re-lock after 2 minutes in the background.
-        if (unlocked && lastPausedMs > 0 && System.currentTimeMillis() - lastPausedMs > 120_000) unlocked = false
-        if (!unlocked) askUnlock()
+        if (vm.leftAtMs > 0 && SystemClock.elapsedRealtime() - vm.leftAtMs > 120_000) vm.unlocked.value = false
+        if (!vm.unlocked.value) askUnlock()
         // Pick up new car trips from the mileage app whenever LifeData is opened.
         val prefs = SyncPrefs(this)
         if (System.currentTimeMillis() - prefs.mileageLastMs > 120_000 && app.lifedata.sync.DropboxSync(this).isConnected) {
@@ -73,7 +84,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onPause() {
         super.onPause()
-        lastPausedMs = System.currentTimeMillis()
+        vm.leftAtMs = SystemClock.elapsedRealtime()
     }
 
     /** With app lock on, the picture of LifeData in the recent apps view is blank, or it would show what the lock hides. */
@@ -85,12 +96,23 @@ class MainActivity : FragmentActivity() {
         else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
 
+    /** Opened from a widget or a notification while already running. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        takeRequest(intent)
+    }
+
+    private fun takeRequest(intent: Intent?) {
+        intent?.getStringExtra(OPEN)?.let { vm.asked.value = MainViewModel.Asked(it, intent.getStringExtra(VISIT_ACTION)) }
+    }
+
     private fun askUnlock() {
-        if (!SyncPrefs(this).appLock) { unlocked = true; return }
+        if (!SyncPrefs(this).appLock) { vm.unlock(); return }
         val auth = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        if (BiometricManager.from(this).canAuthenticate(auth) != BiometricManager.BIOMETRIC_SUCCESS) { unlocked = true; return }
+        if (BiometricManager.from(this).canAuthenticate(auth) != BiometricManager.BIOMETRIC_SUCCESS) { vm.unlock(); return }
         val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { unlocked = true }
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { vm.unlock() }
         })
         prompt.authenticate(
             BiometricPrompt.PromptInfo.Builder()
@@ -102,18 +124,24 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val firstRun = !TrackingPrefs(this).enabled
-        intent?.getStringExtra("visitAction")?.let { vm.visitAction.value = it }
+        // Turning the phone starts this again with the same request, which was already answered.
+        if (savedInstanceState == null) takeRequest(intent)
+        val firstRun = !TrackingPrefs(this).everStarted
         if (DropboxSync(this).isConnected) SyncWorker.schedule(this)
         setContent {
             MaterialTheme(colorScheme = lifeDataColors()) {
-                if (!unlocked) {
-                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("LifeData is locked", style = MaterialTheme.typography.titleMedium)
-                        Button(onClick = { askUnlock() }) { Text("Unlock") }
-                    }
-                } else {
+                val unlocked by vm.unlocked.collectAsState()
+                val started by vm.everUnlocked.collectAsState()
+                if (!started) LockScreen()
+                else {
+                // Locked again after a while away. What you were doing stays put underneath, out of sight.
+                if (!unlocked) Dialog(onDismissRequest = { moveTaskToBack(true) },
+                    properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)) { LockScreen() }
                 val nav = rememberNavController()
+                val snackbar = remember { SnackbarHostState() }
+                val problem by vm.problem.collectAsState()
+                LaunchedEffect(problem) { problem?.let { snackbar.showSnackbar(it, withDismissAction = true, duration = SnackbarDuration.Long); vm.problem.value = null } }
+                val start = rememberSaveable { if (firstRun) "setup" else "today" }
                 val entry by nav.currentBackStackEntryAsState()
                 val route = entry?.destination?.route.orEmpty()
                 val tabs = listOf(
@@ -124,7 +152,9 @@ class MainActivity : FragmentActivity() {
                     Triple("data", "Your data", Icons.Filled.Settings),
                 )
                 Scaffold(
+                    modifier = Modifier.drawWithContent { if (unlocked) drawContent() },
                     containerColor = Ground,
+                    snackbarHost = { SnackbarHost(snackbar) },
                     bottomBar = {
                         if (route != "setup") NavigationBar(containerColor = androidx.compose.ui.graphics.Color.White) {
                             tabs.forEach { (r, label, icon) ->
@@ -138,7 +168,7 @@ class MainActivity : FragmentActivity() {
                         }
                     },
                 ) { pad ->
-                    NavHost(nav, startDestination = if (firstRun) "setup" else when (intent?.getStringExtra("open")) { "trends" -> "trends"; "timeline" -> "timeline"; else -> "today" }, modifier = Modifier.padding(pad)) {
+                    NavHost(nav, startDestination = start, modifier = Modifier.padding(pad)) {
                         composable("setup") { SetupScreen(onDone = { nav.navigate("today") { popUpTo("setup") { inclusive = true } } }) }
                         composable("today") { TodayScreen(vm, onCategory = { id -> nav.navigate("drill/DAY/${vm.day.value.toEpochDay()}/$id") }, onPlace = { nav.navigate("place/$it") }) }
                         composable("timeline") { TimelineScreen(vm, onPlace = { nav.navigate("place/$it") }, onTrip = { s, e -> nav.navigate("trip/$s/$e") }) }
@@ -198,9 +228,37 @@ class MainActivity : FragmentActivity() {
                             app.lifedata.ui.screens.ZoneScreen(vm, e.arguments!!.getLong("id"), e.arguments!!.getString("name"), onBack = { nav.popBackStack() })
                         }
                     }
+                    val asked by vm.asked.collectAsState()
+                    LaunchedEffect(asked, unlocked) {
+                        val a = asked ?: return@LaunchedEffect
+                        if (!unlocked) return@LaunchedEffect
+                        vm.asked.value = null
+                        if (nav.currentDestination?.route == "setup") return@LaunchedEffect
+                        vm.day.value = java.time.LocalDate.now()
+                        nav.navigate(if (a.screen in setOf("trends", "timeline")) a.screen else "today") { popUpTo("today"); launchSingleTop = true }
+                        vm.visitAction.value = a.visitAction
+                    }
                 }
                 }
             }
         }
+    }
+
+    @Composable
+    private fun LockScreen() = Surface(Modifier.fillMaxSize(), color = Ground) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("LifeData is locked", style = MaterialTheme.typography.titleMedium)
+            Button(onClick = { askUnlock() }) { Text("Unlock") }
+        }
+    }
+
+    companion object {
+        private const val OPEN = "open"
+        private const val VISIT_ACTION = "visitAction"
+
+        /** Opens the app at [screen], in place of whatever it was showing. [visitAction] starts a change to the visit you're on. */
+        fun intent(context: Context, screen: String? = null, visitAction: String? = null): Intent = Intent(context, MainActivity::class.java)
+            .putExtra(OPEN, screen).putExtra(VISIT_ACTION, visitAction)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
 }

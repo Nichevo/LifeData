@@ -8,10 +8,9 @@ import app.lifedata.core.GoalKind
 import app.lifedata.core.Goals
 import app.lifedata.core.Period
 import app.lifedata.core.Rollups
-import app.lifedata.core.TimeEntry
 import app.lifedata.core.TravelMode
 import app.lifedata.core.TravelStats
-import app.lifedata.core.TripInfo
+import app.lifedata.data.TimeSpent
 import app.lifedata.data.toGoal
 import app.lifedata.tracking.TrackingPrefs
 import app.lifedata.tracking.TrackingService
@@ -19,7 +18,6 @@ import app.lifedata.ui.Fmt
 import app.lifedata.ui.screens.goalLabel
 import app.lifedata.ui.screens.modeName
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 data class Slice(val name: String, val color: Long, val ms: Long, val deltaMs: Long = 0)
@@ -111,17 +109,16 @@ data class WidgetSnapshot(
         suspend fun load(context: Context): WidgetSnapshot {
             val app = context.applicationContext as LifeDataApp
             val db = app.db
-            val zone = ZoneId.systemDefault()
             val now = System.currentTimeMillis()
             val tree = CategoryTree(db.categories().allNow().map { CategoryNode(it.id, it.name, it.parentId, it.colorArgb) })
             val places = db.places().allNow().associateBy { it.id }
             val visits = db.visits().allNow()
             val tripRows = db.trips().allNow()
-            val entries = visits.map { TimeEntry(it.startMs, it.endMs, it.categoryOverrideId ?: places[it.placeId]?.categoryId ?: CategoryTree.OTHER_ID, it.placeId) } +
-                tripRows.map { TimeEntry(it.startMs, it.endMs, CategoryTree.TRAVEL_ID, null) }
-            val trips = tripRows.map { TripInfo(it.startMs, it.endMs, it.distanceM, runCatching { TravelMode.valueOf(it.mode) }.getOrDefault(TravelMode.UNKNOWN)) }
+            val days = TimeSpent.days(visits, places.values.toList())
+            val entries = TimeSpent.entries(visits, tripRows, places.values.toList())
+            val trips = TimeSpent.trips(tripRows)
             val prefs = TrackingPrefs(context)
-            val still = prefs.enabled && prefs.mode == TrackingService.MODE_STILL
+            val still = prefs.enabled && prefs.mode == TrackingService.MODE_STILL && prefs.locationOffMs == 0L
 
             // Where you are now: the latest visit, if nothing has happened since.
             val lastVisit = visits.maxByOrNull { it.endMs }
@@ -131,12 +128,12 @@ data class WidgetSnapshot(
             // Count the current stay up to now, as the app does.
             val live = if (current != null) entries.map { if (it.placeId == current.placeId && it.endMs == current.endMs) it.copy(endMs = now) else it } else entries
 
-            val rollups = Rollups(tree, zone)
-            val today = LocalDate.now(zone)
+            val rollups = Rollups(tree, days)
+            val today = LocalDate.now()
             val dayTotals = rollups.totals(live, today, Period.DAY, upToMs = now).filter { it.ms > 0 }
             val weekTotals = rollups.totals(live, today, Period.WEEK, upToMs = now).filter { it.ms > 0 || it.previousMs > 0 }
             val wk = rollups.rangeContaining(today, Period.WEEK)
-            val wkRange = wk.startMs(zone) to wk.endMs(zone)
+            val wkRange = wk.startMs(days) to wk.endMs(days)
             val goals = db.goals().allNow().map { it.toGoal() }.map { g ->
                 val p = Goals.progress(g, live, trips, tree, wkRange)
                 val value = when (g.kind) {
@@ -153,8 +150,8 @@ data class WidgetSnapshot(
             val month = (0 until today.lengthOfMonth()).map { i ->
                 val d = first.plusDays(i.toLong())
                 if (d.isAfter(today)) null else {
-                    val s = d.atStartOfDay(zone).toInstant().toEpochMilli()
-                    val e = minOf(now, d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
+                    val s = days.startOf(d)
+                    val e = minOf(now, days.startOf(d.plusDays(1)))
                     val away = live.filter { !tree.isWithin(it.categoryId, 1L) }.sumOf { (minOf(it.endMs, e) - maxOf(it.startMs, s)).coerceAtLeast(0) }
                     (away / (10 * 3_600_000f)).coerceIn(0f, 1f)
                 }
@@ -162,14 +159,14 @@ data class WidgetSnapshot(
 
             val mo = rollups.rangeContaining(today, Period.MONTH)
             val prevMo = rollups.previous(mo, Period.MONTH)
-            val elapsed = now - mo.startMs(zone)
-            val modes = TravelStats.byMode(trips, mo.startMs(zone) to now, prevMo.startMs(zone) to prevMo.startMs(zone) + elapsed)
-            val placeIds = live.filter { it.placeId != null && it.endMs > mo.startMs(zone) }.mapNotNull { it.placeId }.toSet()
+            val elapsed = now - mo.startMs(days)
+            val modes = TravelStats.byMode(trips, mo.startMs(days) to now, prevMo.startMs(days) to prevMo.startMs(days) + elapsed)
+            val placeIds = live.filter { it.placeId != null && it.endMs > mo.startMs(days) }.mapNotNull { it.placeId }.toSet()
             val towns = placeIds.mapNotNull { places[it]?.city?.takeIf { c -> c.isNotBlank() } }.toSet().size
 
             // Today's strip and latest visits.
-            val dayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
-            val dayEnd = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val dayStart = days.startOf(today)
+            val dayEnd = days.startOf(today.plusDays(1))
             val dayLen = (dayEnd - dayStart).toFloat()
             fun colorOf(cat: Long) = tree.path(cat).firstOrNull()?.colorArgb ?: tree.byId[cat]?.colorArgb ?: 0xFF9AA0A6
             val todays = live.filter { it.endMs > dayStart && it.startMs < dayEnd }.sortedBy { it.startMs }
@@ -188,8 +185,8 @@ data class WidgetSnapshot(
             val outByDay = (0 until 7).map { i ->
                 val d = weekStart.plusDays(i.toLong())
                 if (d.isAfter(today)) null else {
-                    val s0 = d.atStartOfDay(zone).toInstant().toEpochMilli()
-                    val e0 = minOf(now, d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
+                    val s0 = days.startOf(d)
+                    val e0 = minOf(now, days.startOf(d.plusDays(1)))
                     outMs(s0, e0) / 3_600_000f
                 }
             }
@@ -225,7 +222,7 @@ data class WidgetSnapshot(
                 travel = modes.filter { it.mode != TravelMode.UNKNOWN || it.distanceM > 0 }.take(3)
                     .map { TravelRow(modeName(it.mode), it.distanceM / 1000, (it.distanceM - it.previousDistanceM) / 1000) },
                 towns = towns,
-                longestKm = trips.filter { it.startMs >= mo.startMs(zone) }.maxOfOrNull { it.distanceM / 1000 } ?: 0.0,
+                longestKm = trips.filter { it.startMs >= mo.startMs(days) }.maxOfOrNull { it.distanceM / 1000 } ?: 0.0,
             )
         }
     }

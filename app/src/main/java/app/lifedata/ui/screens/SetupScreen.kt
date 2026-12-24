@@ -2,12 +2,14 @@ package app.lifedata.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,8 +63,21 @@ fun SetupScreen(onDone: () -> Unit) {
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
     }
-    val askMany = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
-    val askOne = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
+    // After two refusals Android stops asking and answers "no" at once. The app's own settings page is the only way left then.
+    var asking by remember { mutableStateOf("") }
+    var askedAt by remember { mutableLongStateOf(0L) }
+    fun answered(ok: Boolean) {
+        refresh++
+        val silent = SystemClock.elapsedRealtime() - askedAt < 500 && (context as? Activity)?.shouldShowRequestPermissionRationale(asking) != true
+        if (!ok && silent) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName)))
+    }
+    val askMany = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answered(it[asking] == true) }
+    val askOne = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { answered(it) }
+    fun ask(permission: String) {
+        asking = permission; askedAt = SystemClock.elapsedRealtime()
+        if (permission == Manifest.permission.ACCESS_FINE_LOCATION) askMany.launch(arrayOf(permission, Manifest.permission.ACCESS_COARSE_LOCATION))
+        else askOne.launch(permission)
+    }
 
     @Suppress("UNUSED_EXPRESSION") refresh
     val fine = granted(context, Manifest.permission.ACCESS_FINE_LOCATION)
@@ -72,16 +89,16 @@ fun SetupScreen(onDone: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         ScreenTitle("Set up recording", "About a minute, once")
         Step(1, "Location", "So LifeData can see where you are.", fine, "Allow") {
-            askMany.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            ask(Manifest.permission.ACCESS_FINE_LOCATION)
         }
         Step(2, "Location all the time", "Choose \"Allow all the time\" so recording continues when the app is closed.", background, "Open", enabled = fine) {
-            askOne.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            ask(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         }
         Step(3, "Physical activity", "Lets the phone's low-power motion sensor tell us when you start and stop moving, so GPS can stay off while you're still.", activity, "Allow") {
-            askOne.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+            ask(Manifest.permission.ACTIVITY_RECOGNITION)
         }
         if (Build.VERSION.SDK_INT >= 33) Step(4, "Notifications", "Android requires a small, silent notification while recording.", notify, "Allow") {
-            askOne.launch(Manifest.permission.POST_NOTIFICATIONS)
+            ask(Manifest.permission.POST_NOTIFICATIONS)
         }
         Step(5, "Battery optimisation", "Lets LifeData keep running. It uses very little battery because GPS is off most of the day.", battery, "Allow") {
             context.startActivity(batteryIntent(context))

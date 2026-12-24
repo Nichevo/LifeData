@@ -14,7 +14,8 @@ import java.util.Locale
 /**
  * Works out each place's time zone, so times on a trip overseas show as the clocks there had
  * them. A place near one already known shares its zone. For the rest only the area is sent to
- * Open-Meteo (free, no key), rounded to about 10 km, and never a private place's.
+ * Open-Meteo (free, no key), rounded to about 10 km, and never a private place's: that only ever
+ * shares the zone of a place nearby.
  */
 object PlaceZones {
     private const val NEAR_M = 30_000.0
@@ -34,7 +35,7 @@ object PlaceZones {
             }
         }
         share()
-        open.map { "%.1f".format(Locale.ROOT, it.lat) to "%.1f".format(Locale.ROOT, it.lon) }.distinct().chunked(BATCH).forEach { cells ->
+        open.filter { !it.isPrivate }.map { "%.1f".format(Locale.ROOT, it.lat) to "%.1f".format(Locale.ROOT, it.lon) }.distinct().chunked(BATCH).forEach { cells ->
             val zones = lookup(cells) ?: return@forEach
             cells.zip(zones).forEach { (c, z) -> if (z != null) known += Triple(c.first.toDouble(), c.second.toDouble(), z) }
         }

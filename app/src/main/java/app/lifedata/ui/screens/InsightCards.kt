@@ -75,7 +75,7 @@ fun goalLabel(g: Goal, catName: String?): String {
 
 fun weekProgress(vm: MainViewModel, goals: List<Goal>, date: LocalDate = LocalDate.now(vm.zone)): List<GoalProgress> {
     val r = vm.rollups.value.rangeContaining(date, Period.WEEK)
-    val range = r.startMs(vm.zone) to r.endMs(vm.zone)
+    val range = vm.rollups.value.days.let { r.startMs(it) to r.endMs(it) }
     return goals.map { Goals.progress(it, vm.entries.value, vm.trips.value, vm.tree.value, range) }
 }
 
@@ -189,15 +189,15 @@ fun TravelCard(vm: MainViewModel, period: Period, date: LocalDate) {
     val names = rollups.names(period, date, today)
     val cur = rollups.rangeContaining(date, period)
     val prev = rollups.previous(cur, period)
-    val curEnd = minOf(now, cur.endMs(vm.zone))
+    val curEnd = minOf(now, cur.endMs(rollups.days))
     // A finished period is compared with all of the one before.
-    val prevEnd = if (names.isCurrent) prev.startMs(vm.zone) + curEnd - cur.startMs(vm.zone) else prev.endMs(vm.zone)
-    val modes = TravelStats.byMode(trips, cur.startMs(vm.zone) to curEnd, prev.startMs(vm.zone) to prevEnd)
-    val placeIds = entries.filter { it.placeId != null && it.endMs > cur.startMs(vm.zone) && it.startMs < curEnd }.map { it.placeId!! }.toSet()
+    val prevEnd = if (names.isCurrent) prev.startMs(rollups.days) + curEnd - cur.startMs(rollups.days) else prev.endMs(rollups.days)
+    val modes = TravelStats.byMode(trips, cur.startMs(rollups.days) to curEnd, prev.startMs(rollups.days) to prevEnd)
+    val placeIds = entries.filter { it.placeId != null && it.endMs > cur.startMs(rollups.days) && it.startMs < curEnd }.map { it.placeId!! }.toSet()
     val visited = places.filter { it.id in placeIds }
     val towns = visited.mapNotNull { it.city?.takeIf { c -> c.isNotBlank() } }.toSet()
     val countries = visited.mapNotNull { it.country?.takeIf { c -> c.isNotBlank() } }.toSet()
-    val longest = trips.filter { it.startMs >= cur.startMs(vm.zone) && it.startMs < curEnd }.maxByOrNull { it.distanceM }
+    val longest = trips.filter { it.startMs >= cur.startMs(rollups.days) && it.startMs < curEnd }.maxByOrNull { it.distanceM }
 
     SectionLabel("Travel ${names.during}")
     Card {

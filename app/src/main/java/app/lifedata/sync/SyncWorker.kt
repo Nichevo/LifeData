@@ -10,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
 /** Nightly Dropbox sync: only on Wi-Fi while charging, so it costs no battery or data. */
@@ -17,8 +18,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result = try {
         DropboxSync(applicationContext).syncNow()
         Result.success()
-    } catch (e: Exception) {
-        SyncPrefs(applicationContext).lastSyncResult = "Sync failed: ${e.message}"
+    } catch (e: CancellationException) {
+        throw e // Android stopped it, off Wi-Fi say. It will run again.
+    } catch (e: Throwable) {
+        // Even running out of memory has to be reported, or backups could stop without you knowing.
+        SyncPrefs(applicationContext).lastSyncResult = "Sync failed: ${e.message ?: e.javaClass.simpleName}"
         if (runAttemptCount < 3) Result.retry() else Result.failure()
     }
 

@@ -4,9 +4,14 @@ import androidx.room.withTransaction
 import app.lifedata.core.Area
 import app.lifedata.core.CategoryNode
 import app.lifedata.core.CategoryTree
+import app.lifedata.core.Covered
 import app.lifedata.core.ExportRow
+import app.lifedata.core.Exporters
 import app.lifedata.core.Gaps
+import app.lifedata.core.Geo
 import app.lifedata.core.GeoPoint
+import app.lifedata.core.Pause
+import app.lifedata.core.Pauses
 import app.lifedata.core.TimeEntry
 import app.lifedata.core.TravelMode
 import app.lifedata.core.Goal
@@ -35,16 +40,9 @@ class Repository(val db: AppDatabase) {
     val places: Flow<List<PlaceEntity>> = db.places().all()
 
     /** Everything as category-tagged time, the input for every summary screen. */
-    val timeEntries: Flow<List<TimeEntry>> = combine(db.visits().all(), db.trips().all(), places) { visits, trips, places ->
-        val placeCat = places.associate { it.id to it.categoryId }
-        visits.map { v ->
-            TimeEntry(v.startMs, v.endMs, v.categoryOverrideId ?: placeCat[v.placeId] ?: CategoryTree.OTHER_ID, v.placeId)
-        } + trips.map { t -> TimeEntry(t.startMs, t.endMs, CategoryTree.TRAVEL_ID, null) }
-    }
+    val timeEntries: Flow<List<TimeEntry>> = combine(db.visits().all(), db.trips().all(), places) { v, t, p -> TimeSpent.entries(v, t, p) }
 
-    val trips: Flow<List<TripInfo>> = db.trips().all().map { list ->
-        list.map { TripInfo(it.startMs, it.endMs, it.distanceM, runCatching { TravelMode.valueOf(it.mode) }.getOrDefault(TravelMode.UNKNOWN)) }
-    }
+    val trips: Flow<List<TripInfo>> = db.trips().all().map { TimeSpent.trips(it) }
 
     val goals: Flow<List<Goal>> = db.goals().all().map { list -> list.map { it.toGoal() } }
 
@@ -91,6 +89,9 @@ class Repository(val db: AppDatabase) {
         if (stretch.id == gap.before?.id) setVisitTimes(stretch, stretch.startMs, gap.span.endMs) else setVisitTimes(stretch, gap.span.startMs, stretch.endMs)
 
     // ---- Needs a look ---------------------------------------------------------------------------
+
+    /** A place's name is right as it is, so it isn't brought up again. */
+    suspend fun nameIsFine(placeId: Long) = editPlace(placeId) { it.copy(nameOk = true) }
 
     /** A trip's type is right as it is, so it's kept and not asked about again. */
     suspend fun confirmTrip(trip: TripEntity) = setTripMode(trip, runCatching { TravelMode.valueOf(trip.mode) }.getOrDefault(TravelMode.UNKNOWN))
@@ -183,14 +184,14 @@ class Repository(val db: AppDatabase) {
      */
     suspend fun suggestBorder(place: PlaceEntity, days: Int = 60): List<Pair<Double, Double>>? {
         val since = System.currentTimeMillis() - days * 86_400_000L
-        val nearIds = db.places().allNow().filter { app.lifedata.core.Geo.distanceM(it.lat, it.lon, place.lat, place.lon) <= 500 }.map { it.id }.toSet() + place.id
+        val nearIds = db.places().allNow().filter { Geo.distanceM(it.lat, it.lon, place.lat, place.lon) <= 500 }.map { it.id }.toSet() + place.id
         val stays = db.visits().allNow().filter { it.placeId in nearIds && it.endMs > since }.sortedBy { it.startMs }
         if (stays.isEmpty()) return null
         // Visits plus the gaps between back-to-back ones under 45 min (walking between buildings).
         val windows = stays.map { it.startMs to it.endMs } +
             stays.zipWithNext().filter { (a, b) -> b.startMs - a.endMs in 0..45 * 60_000L }.map { (a, b) -> a.endMs to b.startMs }
         val pts = windows.flatMap { (s, e) -> db.points().between(s, e + 1) }
-            .filter { app.lifedata.core.Geo.distanceM(it.lat, it.lon, place.lat, place.lon) <= 800 }
+            .filter { Geo.distanceM(it.lat, it.lon, place.lat, place.lon) <= 800 }
             .map { app.lifedata.core.TrackPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps, null) }
         return app.lifedata.core.BoundarySuggest.border(pts)
     }
@@ -229,7 +230,7 @@ class Repository(val db: AppDatabase) {
             if (c != null && v.startMs - c.endMs in 0 until DayProcessor.JOIN_GAP_MS && c.categoryOverrideId == v.categoryOverrideId && nothingBetween(c, v, border)) {
                 db.trips().deleteStartingBetween(c.endMs - 60_000, v.startMs)
                 val joined = c.copy(
-                    endMs = maxOf(c.endMs, v.endMs), note = listOfNotNull(c.note, v.note).joinToString("\n").ifBlank { null },
+                    endMs = maxOf(c.endMs, v.endMs), note = joinNotes(c.note, v.note),
                     locked = c.locked || v.locked,
                     fixed = (c.fixed and VisitEntity.FIXED_START) or (v.fixed and VisitEntity.FIXED_END),
                 )
@@ -254,7 +255,8 @@ class Repository(val db: AppDatabase) {
 
     /**
      * Makes [first] and [second] one trip: the stop between them becomes a pause. Visits in
-     * the gap are removed, and the joined trip is marked manual so re-processing keeps it.
+     * the gap are removed (one with a note is kept with the trip), and the joined trip is marked
+     * manual so re-processing keeps it.
      * Does nothing across a stop longer than [DayProcessor.JOIN_GAP_MS], which is a real visit.
      */
     suspend fun joinTrips(first: TripEntity, second: TripEntity) = edit {
@@ -262,13 +264,69 @@ class Repository(val db: AppDatabase) {
         if (x == null || y == null || x.id == y.id) return@edit
         val (a, b) = if (x.startMs <= y.startMs) x to y else y to x
         if (b.startMs - a.endMs > DayProcessor.JOIN_GAP_MS) return@edit
-        db.visits().betweenNow(a.endMs - 60_000, b.startMs + 60_000)
+        val stops = db.visits().betweenNow(a.endMs - 60_000, b.startMs + 60_000)
             .filter { it.startMs >= a.endMs - 60_000 && it.endMs <= b.startMs + 60_000 }
-            .forEach { db.visits().delete(it.id) }
+        stops.forEach { db.visits().delete(it.id) }
+        // What you'd written or corrected there stays with the trip, and comes back if you undo this.
+        val pauses = Pauses.decode(a.pauses) + stops.filter { it.isKept }.map { it.toPause() } + Pauses.decode(b.pauses)
         db.trips().betweenNow(a.endMs, b.startMs).filter { it.id != a.id && it.id != b.id && it.startMs >= a.endMs && it.endMs <= b.startMs }
             .forEach { db.trips().delete(it.id) }
         db.trips().delete(b.id)
-        db.trips().update(a.copy(endMs = maxOf(a.endMs, b.endMs), distanceM = a.distanceM + b.distanceM, source = "manual"))
+        db.trips().update(a.copy(endMs = maxOf(a.endMs, b.endMs), distanceM = a.distanceM + b.distanceM, source = "manual", pauses = Pauses.encode(pauses)))
+    }
+
+    /**
+     * Saves a trip from the mileage app, new or changed, with its [track]. For the time it covers it
+     * replaces what the phone made out: other trips are cut back to the parts outside it, so the
+     * walk to the car stays, and so are visits (brief "stops" at lights go). Visits you corrected stay.
+     */
+    suspend fun saveCarTrip(trip: TripEntity, track: List<PointEntity>) = edit {
+        // Deleted while its file was being read.
+        if (trip.externalId in db.removed().externalIds()) return@edit
+        val old = db.trips().fromSource(TripEntity.MILEAGE).firstOrNull { it.externalId == trip.externalId }
+        val others = db.trips().betweenNow(trip.startMs, trip.endMs).filter { it.source != TripEntity.MILEAGE }
+        // Already corrected on the phone's version of the same journey, or on this one before.
+        val corrected = others.firstOrNull { it.source == "manual" && overlapMs(it.startMs, it.endMs, trip.startMs, trip.endMs) * 5 >= maxOf(it.span.ms, trip.span.ms) * 4 }
+        val row = trip.copy(id = old?.id ?: 0, mode = old?.mode ?: corrected?.mode ?: trip.mode)
+        if (old != null) {
+            db.points().deleteSourceBetween(TripEntity.MILEAGE, old.startMs, old.endMs)
+            db.trips().update(row)
+        } else db.trips().insertAll(listOf(row))
+        others.forEach { TripParts.cut(db, it, listOf(trip.span), dropCovered = true) }
+        db.visits().betweenNow(trip.startMs, trip.endMs).filter { !it.isKept }.forEach { v ->
+            val parts = Spans.subtract(v.span, listOf(trip.span))
+            if (parts.isEmpty()) db.visits().delete(v.id)
+            else {
+                db.visits().update(v.copy(startMs = parts[0].startMs, endMs = parts[0].endMs))
+                db.visits().insertAll(parts.drop(1).map { v.copy(id = 0, startMs = it.startMs, endMs = it.endMs) })
+            }
+        }
+        db.points().insertAll(track)
+    }
+
+    /** One-off tidy: visits and trips that earlier builds let overlap a visit you'd corrected, which counted that time twice. */
+    suspend fun mendOverlaps() = edit {
+        val kept = db.visits().allNow().filter { it.isKept && it.endMs > it.startMs }
+        var last: VisitEntity? = null
+        for (v in kept) {
+            val before = last
+            if (before != null && v.endMs <= before.endMs && v.span != before.span) {
+                // The later correction was put over this one: it goes around it, as it would now.
+                val parts = Spans.subtract(before.span, listOf(v.span))
+                if (parts.isEmpty()) continue
+                val rows = parts.mapIndexed { i, p ->
+                    before.copy(id = if (i == 0) before.id else 0, startMs = p.startMs, endMs = p.endMs, note = before.note.takeIf { i == 0 },
+                        fixed = before.fixed or (if (p.startMs != before.startMs) VisitEntity.FIXED_START else 0) or (if (p.endMs != before.endMs) VisitEntity.FIXED_END else 0))
+                }
+                db.visits().update(rows.first()); db.visits().insertAll(rows.drop(1))
+                // What's after it can still have another one inside.
+                last = db.visits().betweenNow(v.endMs, before.endMs).firstOrNull { it.startMs == v.endMs && it.placeId == before.placeId }
+            } else if (before == null || v.endMs > before.endMs) last = v
+        }
+        val taken = Covered(db.visits().allNow().filter { it.isKept }.map { it.span })
+        db.trips().allNow().filter { it.source != TripEntity.MILEAGE && taken.coveredMs(it.span) > 0 }.forEach { t ->
+            TripParts.cut(db, t, db.visits().betweenNow(t.startMs, t.endMs).filter { it.isKept }.map { it.span }, dropCovered = t.source == "auto")
+        }
     }
 
     /** Merge [from] into [into]: all its visits move over and [from] is removed. */
@@ -280,7 +338,7 @@ class Repository(val db: AppDatabase) {
         db.places().delete(from.id)
         // A spot just next door (GPS drift at home, say) should match [into] from now on too,
         // so widen its catch area to reach it, within reason.
-        val d = app.lifedata.core.Geo.distanceM(from.lat, from.lon, into.lat, into.lon)
+        val d = Geo.distanceM(from.lat, from.lon, into.lat, into.lon)
         if (into.area == null && d <= 250 && d + 25 > into.radiusM) db.places().update(into.copy(radiusM = d + 25))
     }
 
@@ -303,8 +361,10 @@ class Repository(val db: AppDatabase) {
 
     suspend fun addManualVisit(placeId: Long, startMs: Long, endMs: Long) = edit {
         if (endMs <= startMs) return@edit
-        db.makeRoom(Span(startMs, endMs))
-        db.visits().insertAll(listOf(VisitEntity(startMs = startMs, endMs = endMs, placeId = placeId, source = "manual", locked = true, fixed = VisitEntity.FIXED_BOTH)))
+        val room = db.makeRoom(Span(startMs, endMs))
+        db.visits().insertAll(room.parts.mapIndexed { i, p ->
+            VisitEntity(startMs = p.startMs, endMs = p.endMs, placeId = placeId, source = "manual", locked = true, note = room.note.takeIf { i == 0 }, fixed = VisitEntity.FIXED_BOTH)
+        })
     }
 
     /**
@@ -316,9 +376,14 @@ class Repository(val db: AppDatabase) {
         val newStart = startMs != visit.startMs; val newEnd = endMs != visit.endMs
         val span = Span(if (newStart) startMs else v.startMs, if (newEnd) endMs else v.endMs)
         if (!newStart && !newEnd || span.ms <= 0) return@edit
-        db.makeRoom(span, except = v.id)
-        db.visits().update(v.copy(startMs = span.startMs, endMs = span.endMs, locked = true,
-            fixed = v.fixed or (if (newStart) VisitEntity.FIXED_START else 0) or (if (newEnd) VisitEntity.FIXED_END else 0)))
+        val room = db.makeRoom(span, except = v.id, dropTrips = true)
+        val rows = room.parts.mapIndexed { i, p ->
+            v.copy(id = if (i == 0) v.id else 0, startMs = p.startMs, endMs = p.endMs, locked = true,
+                note = if (i == 0) joinNotes(v.note, room.note) else null,
+                fixed = v.fixed or (if (newStart || p.startMs != span.startMs) VisitEntity.FIXED_START else 0) or (if (newEnd || p.endMs != span.endMs) VisitEntity.FIXED_END else 0))
+        }
+        db.visits().update(rows.first())
+        db.visits().insertAll(rows.drop(1))
         // You weren't here in the part you cut off, so detection mustn't put it back.
         db.removed().insertAll(listOfNotNull(
             RemovedEntity(startMs = v.startMs, endMs = minOf(span.startMs, v.endMs), fixed = VisitEntity.FIXED_END or (v.fixed and VisitEntity.FIXED_START)).takeIf { newStart },
@@ -329,7 +394,9 @@ class Repository(val db: AppDatabase) {
     /** Cuts one visit into two at [atMs]; both halves are kept, joined at the time you picked. */
     suspend fun splitVisit(visit: VisitEntity, atMs: Long) = edit {
         val v = saved(visit) ?: return@edit
-        val end = if (v.fixed and VisitEntity.FIXED_END != 0) v.endMs else maxOf(v.endMs, visit.endMs)
+        // The copy on screen may be drawn up to now, but never past whatever came next.
+        val next = listOfNotNull(db.visits().nextStart(v.endMs), db.trips().nextStart(v.endMs)).minOrNull() ?: Long.MAX_VALUE
+        val end = if (v.fixed and VisitEntity.FIXED_END != 0) v.endMs else maxOf(v.endMs, minOf(visit.endMs, next))
         if (atMs <= v.startMs || atMs >= end) return@edit
         db.visits().update(v.copy(endMs = atMs, locked = true, fixed = v.fixed or VisitEntity.FIXED_END))
         db.visits().insertAll(listOf(v.copy(id = 0, startMs = atMs, endMs = end, note = null, locked = true, fixed = v.fixed or VisitEntity.FIXED_START)))
@@ -401,14 +468,36 @@ class Repository(val db: AppDatabase) {
         return (visits + trips).sortedBy { it.startMs }
     }
 
+    /** Every raw point as GPX, a month at a time. */
+    suspend fun exportGpx(out: Appendable) {
+        val first = db.points().firstMs() ?: 0L
+        val end = System.currentTimeMillis() + 1
+        Exporters.gpx(out, "LifeData export") { write ->
+            var from = first
+            while (from < end) { write(exportPoints(from, from + 30 * 86_400_000L)); from += 30 * 86_400_000L }
+        }
+    }
+
     /** Raw points for GPX, with anything in or near a private place left out, right out to its border. */
     suspend fun exportPoints(from: Long = 0, to: Long = Long.MAX_VALUE): List<GeoPoint> {
-        val privates = db.places().allNow().filter { it.isPrivate }.map { it to Area.decode(it.area) }
-        return db.points().between(from, to).map { GeoPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps) }
-            .filter { p -> privates.none { (z, border) ->
-                app.lifedata.core.Geo.distanceM(p.lat, p.lon, z.lat, z.lon) <= z.radiusM + 50 ||
-                    border != null && (Area.contains(border, p.lat, p.lon) || Area.distanceToEdgeM(border, p.lat, p.lon) <= 50)
-            } }
+        val near = db.nearPrivatePlaces()
+        val points = db.points().between(from, to)
+        // The mileage app and the phone both record a car trip. One line through both would zigzag.
+        val byCar = Covered(db.trips().betweenNow(from, to)
+            .filter { t -> t.source == TripEntity.MILEAGE && points.count { it.source == TripEntity.MILEAGE && it.timeMs in t.startMs..t.endMs } >= 2 }.map { it.span })
+        return points.filter { it.source == TripEntity.MILEAGE || byCar.coveredMs(Span(it.timeMs, it.timeMs + 1)) == 0L }
+            .map { GeoPoint(it.timeMs, it.lat, it.lon, it.accuracyM, it.speedMps) }.filterNot { near(it.lat, it.lon) }
+    }
+}
+
+/** Whether somewhere is in or near a private place, right out to its border, so its location mustn't leave the phone. */
+suspend fun AppDatabase.nearPrivatePlaces(): (Double, Double) -> Boolean {
+    val privates = places().allNow().filter { it.isPrivate }.map { it to Area.decode(it.area) }
+    return { lat, lon ->
+        privates.any { (z, border) ->
+            Geo.distanceM(lat, lon, z.lat, z.lon) <= z.radiusM + 50 ||
+                border != null && (Area.contains(border, lat, lon) || Area.distanceToEdgeM(border, lat, lon) <= 50)
+        }
     }
 }
 
@@ -418,16 +507,27 @@ fun GoalEntity.toGoal() = Goal(
 )
 
 
+private fun joinNotes(a: String?, b: String?) = listOfNotNull(a, b).joinToString("\n").ifBlank { null }
+
+internal fun VisitEntity.toPause() = Pause(startMs, endMs, placeId, categoryOverrideId, source, locked, note, fixed)
+internal fun Pause.toVisit() = VisitEntity(startMs = startMs, endMs = endMs, placeId = placeId, categoryOverrideId = categoryId, source = source, locked = locked, note = note, fixed = fixed)
+
+/** Where something you've said happened can go: usually all of the time you gave, in one part. */
+internal class Room(val parts: List<Span>, /** From visits it takes the place of. */ val note: String?)
+
 /**
- * Clears [span] for something you've said happened then: visits that overlap it are cut back to
- * the parts outside it, instead of being lost. A note stays with the first part. A visit you
- * corrected that lies wholly inside is left alone unless [dropCovered]. Call with [dataLock] held.
+ * Clears [span] for something you've said happened then: visits and trips that overlap it are cut
+ * back to the parts outside it, instead of being lost. A note stays with the first part. A visit you
+ * corrected that lies wholly inside is worked around, unless [dropCovered] or it would leave no room
+ * at all, and so is a trip you corrected unless [dropTrips]: stretching a visit over one says it
+ * wasn't a trip. Trips from the mileage app keep their times. Call with [dataLock] held.
  */
-internal suspend fun AppDatabase.makeRoom(span: Span, except: Long? = null, dropCovered: Boolean = false) {
+internal suspend fun AppDatabase.makeRoom(span: Span, except: Long? = null, dropCovered: Boolean = false, dropTrips: Boolean = dropCovered): Room {
+    val inside = mutableListOf<VisitEntity>()
     for (v in visits().betweenNow(span.startMs, span.endMs)) {
         if (v.id == except) continue
         val parts = Spans.subtract(v.span, listOf(span))
-        if (parts.isEmpty()) { if (dropCovered || !v.isKept) visits().delete(v.id); continue }
+        if (parts.isEmpty()) { if (dropCovered || !v.isKept) visits().delete(v.id) else inside += v; continue }
         val rows = parts.mapIndexed { i, p ->
             // The cut edge is one you set; the other follows detection if it did before.
             val cut = (if (p.startMs != v.startMs) VisitEntity.FIXED_START else 0) or (if (p.endMs != v.endMs) VisitEntity.FIXED_END else 0)
@@ -436,7 +536,16 @@ internal suspend fun AppDatabase.makeRoom(span: Span, except: Long? = null, drop
         visits().update(rows.first())
         visits().insertAll(rows.drop(1))
     }
-    // Walking about during a visit isn't a trip.
-    trips().betweenNow(span.startMs, span.endMs)
-        .filter { it.source == "auto" && it.startMs >= span.startMs && it.endMs <= span.endMs }.forEach { trips().delete(it.id) }
+    // Walking about during a visit isn't a trip, unless you've said it was.
+    val yours = mutableListOf<TripEntity>()
+    for (t in trips().betweenNow(span.startMs, span.endMs)) {
+        if (t.source == TripEntity.MILEAGE) continue
+        if (t.source != "auto" && !dropTrips && Spans.subtract(t.span, listOf(span)).isEmpty()) yours += t
+        else TripParts.cut(this, t, listOf(span), dropCovered = true)
+    }
+    val parts = Spans.subtract(span, inside.map { it.span } + yours.map { it.span })
+    if (parts.isNotEmpty()) return Room(parts, null)
+    inside.forEach { visits().delete(it.id) }
+    yours.forEach { trips().delete(it.id) }
+    return Room(listOf(span), inside.mapNotNull { it.note }.joinToString("\n").ifBlank { null })
 }

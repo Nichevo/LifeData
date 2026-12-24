@@ -19,7 +19,11 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      # Kept between builds on every branch, not only main: downloading everything each time
+      # runs into Maven Central's limits, which fails builds that have nothing wrong with them.
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Core logic tests
         run: ./gradlew -p core test --no-daemon

@@ -22,4 +22,10 @@ object Geo {
 
     fun pathLengthM(points: List<GeoPoint>): Double =
         points.zipWithNext { a, b -> distanceM(a, b) }.sum()
+
+    /** How far the path goes during [span]. A step that crosses an edge counts for the share of its time inside. */
+    fun pathLengthM(points: List<GeoPoint>, span: Span): Double = points.zipWithNext { a, b ->
+        val inside = minOf(b.timeMs, span.endMs) - maxOf(a.timeMs, span.startMs)
+        if (inside <= 0) 0.0 else distanceM(a, b) * inside / (b.timeMs - a.timeMs)
+    }.sum()
 }

@@ -42,7 +42,7 @@ class GapsTest {
     @Before fun open() = runBlocking {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
         repo = Repository(db)
-        processor = DayProcessor(db, ZoneOffset.UTC)
+        processor = DayProcessor(db, { ZoneOffset.UTC })
         repo.seedIfEmpty()
         homeId = db.places().insert(PlaceEntity(name = "Home", lat = home.first, lon = home.second, radiusM = 60.0, categoryId = CategoryTree.HOME_ID))
         workId = db.places().insert(PlaceEntity(name = "Work", lat = work.first, lon = work.second, radiusM = 60.0, categoryId = 2))

@@ -87,11 +87,13 @@ fun PeriodStepper(rollups: Rollups, period: Period, date: LocalDate, today: Loca
 @Composable
 fun HistoryChart(
     title: String, bars: List<HistoryBar>, date: LocalDate, today: LocalDate, period: Period, rollups: Rollups, color: Color,
+    /** When recording began, so that the average leaves out the time before it. */
+    firstMs: Long?,
     byVisits: Boolean = false, onPick: (LocalDate) -> Unit,
 ) {
     if (bars.isEmpty()) return
     fun value(b: HistoryBar) = if (byVisits) b.visits.toDouble() else b.ms.toDouble()
-    val average = bars.map(::value).average()
+    val average = rollups.average(bars, firstMs, System.currentTimeMillis(), ::value)
     val max = bars.maxOf(::value).coerceAtLeast(1.0)
     val picked = bars.indexOfFirst { date >= it.range.start && date < it.range.endExclusive }
     val pick by rememberUpdatedState(onPick)

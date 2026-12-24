@@ -171,6 +171,7 @@ object GoogleTimelineImport {
             "TRAIN" in t || "SUBWAY" in t || "TRAM" in t || "RAIL" in t -> TravelMode.TRAIN
             "FLYING" in t || "PLANE" in t -> TravelMode.FLYING
             "BOAT" in t || "FERRY" in t || "SAILING" in t -> TravelMode.BOAT
+            "MOTORCYCL" in t || "MOTORBIK" in t -> TravelMode.DRIVING
             "CYCL" in t || "BICYCLE" in t -> TravelMode.CYCLING
             "RUN" in t -> TravelMode.RUNNING
             "WALK" in t || "ON_FOOT" in t || "HIKING" in t -> TravelMode.WALKING

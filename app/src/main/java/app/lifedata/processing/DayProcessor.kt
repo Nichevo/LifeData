@@ -7,18 +7,18 @@ import app.lifedata.core.CategoryTree
 import app.lifedata.core.Corrections
 import app.lifedata.core.Covered
 import app.lifedata.core.Gaps
+import app.lifedata.core.Geo
 import app.lifedata.core.GeoPoint
 import app.lifedata.core.GoogleTimelineImport
 import app.lifedata.core.Held
 import app.lifedata.core.ImportResult
 import app.lifedata.core.ImportedTrip
 import app.lifedata.core.KnownPlace
+import app.lifedata.core.Pauses
 import app.lifedata.core.PlaceMatcher
 import app.lifedata.core.Segment
 import app.lifedata.core.Span
 import app.lifedata.core.Spans
-import app.lifedata.core.TravelMode
-import app.lifedata.core.TravelModes
 import app.lifedata.core.TripSegment
 import app.lifedata.core.VisitDetector
 import app.lifedata.core.VisitSegment
@@ -26,10 +26,12 @@ import app.lifedata.data.AppDatabase
 import app.lifedata.data.PlaceEntity
 import app.lifedata.data.PointEntity
 import app.lifedata.data.TripEntity
+import app.lifedata.data.TripParts
 import app.lifedata.data.VisitEntity
 import app.lifedata.data.VisitEntity.Companion.FIXED_END
 import app.lifedata.data.VisitEntity.Companion.FIXED_START
 import app.lifedata.data.dataLock
+import app.lifedata.data.toVisit
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.time.ZoneId
@@ -38,7 +40,7 @@ import java.time.ZoneId
  * Re-runs visit detection over recent raw points and rewrites the automatic visits and
  * trips for that window. Anything you corrected, noted or deleted is worked around.
  */
-class DayProcessor(private val db: AppDatabase, private val zone: ZoneId = ZoneId.systemDefault()) {
+class DayProcessor(private val db: AppDatabase, private val zone: () -> ZoneId = ZoneId::systemDefault) {
     private val detector = VisitDetector()
 
     /**
@@ -65,6 +67,11 @@ class DayProcessor(private val db: AppDatabase, private val zone: ZoneId = ZoneI
         if (points.size < 2 || points.first().timeMs > t.startMs + slack || points.last().timeMs < t.endMs - slack) return@withLock false
         db.withTransaction {
             db.trips().delete(t.id)
+            // Stops you'd corrected or written about before joining over them come back as they were.
+            Pauses.decode(t.pauses).map { it.toVisit() }.forEach { stop ->
+                val parts = Spans.subtract(stop.span, db.visits().betweenNow(stop.startMs, stop.endMs).filter { it.isKept }.map { it.span })
+                db.visits().insertAll(parts.mapIndexed { i, p -> stop.copy(startMs = p.startMs, endMs = p.endMs, note = stop.note.takeIf { i == 0 }) })
+            }
             process(t.startMs - 3_600_000L, t.endMs + 3_600_000L)
         }
         true
@@ -153,18 +160,29 @@ class DayProcessor(private val db: AppDatabase, private val zone: ZoneId = ZoneI
         }
 
         val activities = db.activities().between(firstStart - PAD_MS, until)
-        val insideOf = held.filter { h -> h.id > 0 || (h.id < 0 && !h.startOpen && !h.endOpen) }.map { it.span }
-        val trips = walks.filter { t ->
-            // Trips you corrected are kept as they are, and moving about during a visit you set isn't a trip.
-            keptTrips.none { it.startMs < t.endMs && it.endMs > t.startMs } &&
-                insideOf.none { it.startMs <= t.startMs && it.endMs >= t.endMs } &&
-                Covered(gone.filter { !it.startOpen && !it.endOpen }.map { it.span }).coveredMs(Span(t.startMs, t.endMs)) * 2 <= t.endMs - t.startMs
-        }.map { t ->
-            // Only an activity change near this trip counts; an old "in vehicle" from hours ago doesn't.
-            val near = activities.filter { it.entering && it.timeMs in (t.startMs - 10 * 60_000)..(t.endMs) }.map { it.timeMs to modeFor(it.type) }
-            val mode = TravelModes.decide(TravelModes.mainActivity(near, t.startMs, t.endMs), t.distanceM, t.endMs - t.startMs, t.points)
-            TripEntity(startMs = t.startMs, endMs = t.endMs, distanceM = t.distanceM, mode = mode.name)
+        // Trips already kept, and visits you set, have that time: only what's left of a journey is new.
+        val spokenFor = held.filter { it.id >= 0 }.map { it.span }
+        val cleared = Covered(gone.filter { !it.startOpen && !it.endOpen }.map { it.span })
+        val corrected = keptTrips.filter { it.source == "manual" }.associateByTo(LinkedHashMap()) { it.id }
+        val trips = mutableListOf<TripEntity>()
+        for (t in walks) {
+            val whole = Span(t.startMs, t.endMs)
+            for (part in Spans.subtract(whole, spokenFor, minMs = 1)) {
+                if (cleared.coveredMs(part) * 2 > part.ms) continue
+                val all = part == whole
+                val distanceM = if (all) t.distanceM else Geo.pathLengthM(t.points, part)
+                // The rest of a trip you corrected or confirmed while you were still on it belongs to it.
+                val yours = corrected.values.firstOrNull { it.span.overlaps(whole) && (it.endMs == part.startMs || it.startMs == part.endMs) }
+                if (yours != null) {
+                    corrected[yours.id] = yours.copy(startMs = minOf(yours.startMs, part.startMs), endMs = maxOf(yours.endMs, part.endMs), distanceM = yours.distanceM + distanceM)
+                    continue
+                }
+                if (!all && !TripParts.worthKeeping(part, distanceM)) continue
+                val points = if (all) t.points else t.points.filter { it.timeMs in part.startMs..part.endMs }
+                trips += TripEntity(startMs = part.startMs, endMs = part.endMs, distanceM = distanceM, mode = TripParts.modeOf(part, distanceM, points, activities).name)
+            }
         }
+        keptTrips.forEach { t -> corrected[t.id]?.let { if (it != t) db.trips().update(it) } }
         db.visits().insertAll(visits)
         db.trips().insertAll(trips)
     }
@@ -211,7 +229,7 @@ class DayProcessor(private val db: AppDatabase, private val zone: ZoneId = ZoneI
 
     private suspend fun matchOrCreate(v: VisitSegment, places: MutableList<PlaceEntity>): PlaceEntity {
         match(v, places)?.let { return it }
-        val hour = Instant.ofEpochMilli(v.startMs).atZone(zone).hour
+        val hour = Instant.ofEpochMilli(v.startMs).atZone(zone()).hour
         // Only the first place you sleep is taken as home; later nights away are just nights away.
         val overnight = v.durationMs > 5 * 3_600_000L && hour >= 18 && places.none { it.categoryId == CategoryTree.HOME_ID }
         val category = AutoCategorise.forNewPlace(null, listOf(hour), if (overnight) 3 else 0)
@@ -291,14 +309,6 @@ class DayProcessor(private val db: AppDatabase, private val zone: ZoneId = ZoneI
     }
 
     private fun PointEntity.toGeo() = GeoPoint(timeMs, lat, lon, accuracyM, speedMps)
-
-    private fun modeFor(type: String) = when (type) {
-        "WALKING", "ON_FOOT" -> TravelMode.WALKING
-        "RUNNING" -> TravelMode.RUNNING
-        "ON_BICYCLE" -> TravelMode.CYCLING
-        "IN_VEHICLE" -> TravelMode.DRIVING
-        else -> null
-    }
 
     companion object {
         private const val DAY_MS = 86_400_000L

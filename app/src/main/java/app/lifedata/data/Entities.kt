@@ -53,6 +53,8 @@ data class PlaceEntity(
     val zones: String? = null,
     /** Its time zone, e.g. "Asia/Tokyo", so times there can be shown as the clocks there had them. */
     val zone: String? = null,
+    /** You've said its name is right as it is, so it isn't brought up again. */
+    val nameOk: Boolean = false,
 )
 
 @Entity(tableName = "visits", indices = [Index("startMs"), Index("placeId")])
@@ -120,7 +122,11 @@ data class TripEntity(
     val title: String? = null,
     /** The imported trip's details (without its GPS track), shown on the trip screen. */
     val extJson: String? = null,
+    /** Stops you turned into pauses by joining two trips, so undoing it can put them back (see app.lifedata.core.Pauses). */
+    val pauses: String? = null,
 ) {
+    val span: Span get() = Span(startMs, endMs)
+
     /**
      * The fixes that trace this trip. The mileage app and the phone both record a car trip; joining
      * the two up would zigzag between them, so only one is used: the mileage app's own for its trips.

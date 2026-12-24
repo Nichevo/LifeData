@@ -43,7 +43,7 @@ class InsightEngineTest {
         return out
     }
 
-    private fun engine(e: List<TimeEntry>, now: LocalDate) = InsightEngine(e, names, towns, tree, zone, at(now, 15))
+    private fun engine(e: List<TimeEntry>, now: LocalDate) = InsightEngine(e, names, towns, tree, LocalDays(zone), at(now, 15))
 
     @Test
     fun `new regulars and dropped places`() {
@@ -151,6 +151,6 @@ class InsightEngineTest {
             TimeEntry(at(sun.plusDays(9), 18), at(sun.plusDays(10), 10), 1, HOME),
         )
         val now = at(sun.plusDays(10), 10)
-        assertEquals(LocalTime.of(7, 30), InsightEngine(e, names, towns, tree, zone, now).routine().usual.leaveHome)
+        assertEquals(LocalTime.of(7, 30), InsightEngine(e, names, towns, tree, LocalDays(zone), now).routine().usual.leaveHome)
     }
 }
