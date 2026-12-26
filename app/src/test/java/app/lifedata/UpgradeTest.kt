@@ -31,7 +31,22 @@ class UpgradeTest {
     /** Takes out what version 15 added: tags, and what can be undone. */
     private fun withoutVersion15(old: SQLiteDatabase) {
         listOf("tags", "day_tags", "changes").forEach { old.execSQL("DROP TABLE $it") }
-        listOf("visits", "trips", "away_edits").forEach { old.execSQL("ALTER TABLE $it DROP COLUMN tags") }
+        listOf("visits", "trips", "away_edits").forEach { dropColumn(old, it, "tags") }
+    }
+
+    /** Makes the table again without [column], because this SQLite can't drop one. */
+    private fun dropColumn(old: SQLiteDatabase, table: String, column: String) {
+        fun texts(sql: String) = old.rawQuery(sql, null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        val create = texts("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '$table'").single()
+        val indexes = texts("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = '$table' AND sql IS NOT NULL")
+        val without = create.replace(Regex(", *`$column` [^,)]*"), "")
+        check(without != create) { create }
+        old.execSQL("ALTER TABLE $table RENAME TO before_$table")
+        old.execSQL(without)
+        val kept = old.rawQuery("SELECT * FROM $table", null).use { it.columnNames.joinToString() }
+        old.execSQL("INSERT INTO $table ($kept) SELECT $kept FROM before_$table")
+        old.execSQL("DROP TABLE before_$table")
+        indexes.forEach { old.execSQL(it) }
     }
 
     @Test fun `version 14 data opens untagged, and changes to it can be undone`() = runBlocking {

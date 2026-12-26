@@ -119,7 +119,7 @@ fun DayMap(
             // While drawing, keep the view where you put it instead of re-zooming on every tap.
             val fit = if (onTap == null) !moved[0] else !fitted[0]
             val style = map.style
-            fun show(s: Style) { draw(map, s, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit, photos, hexes, dark); fitted[0] = true }
+            fun show(s: Style) { draw(map, s, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit, photos, hexes, dark = drawn[0] == DARK_STYLE); fitted[0] = true }
             redraw[0] = ::show
             val wanted = if (dark) DARK_STYLE else LIGHT_STYLE
             if (wanted != asked[0]) { asked[0] = wanted; drawn[0] = wanted; map.setStyle(Style.Builder().fromUri(wanted)) { show(it) } }
@@ -129,7 +129,23 @@ fun DayMap(
     })
 }
 
+/** The dark map as it comes has black streets on black. These make its streets, water and names easy to see. */
+private fun brighten(style: Style) {
+    fun fill(color: String, vararg ids: String) = ids.forEach { style.getLayer(it)?.setProperties(PropertyFactory.fillColor(color)) }
+    fun line(color: String, vararg ids: String) = ids.forEach { style.getLayer(it)?.setProperties(PropertyFactory.lineColor(color)) }
+    style.getLayer("background")?.setProperties(PropertyFactory.backgroundColor("#17191D"))
+    fill("#22303F", "water"); line("#22303F", "waterway")
+    fill("#1B251F", "landcover_wood", "landuse_park"); fill("#1B1D22", "landuse_residential")
+    style.getLayer("building")?.setProperties(PropertyFactory.fillColor("#212429"), PropertyFactory.fillOutlineColor("#2C3036"))
+    fill("#17191D", "road_area_pier"); line("#17191D", "road_pier")
+    line("#30343B", "highway_path"); line("#363B43", "highway_minor")
+    line("#474D57", "highway_major_inner", "highway_major_subtle"); line("#565D69", "highway_motorway_inner", "highway_motorway_subtle")
+    line("#3F444D", "railway", "railway_minor", "railway_transit")
+    style.layers.filter { it is SymbolLayer && "oneway" !in it.id }.forEach { it.setProperties(PropertyFactory.textColor("#A3A9B3"), PropertyFactory.textHaloColor("#17191D")) }
+}
+
 private fun draw(map: MapLibreMap, style: Style, lines: List<Pair<List<Pair<Double, Double>>, Long>>, pins: List<MapPin>, area: List<Pair<Double, Double>>?, fit: Boolean, photos: List<MapPhoto> = emptyList(), hexes: List<Pair<List<Pair<Double, Double>>, Long>> = emptyList(), dark: Boolean = false) {
+    if (dark && style.getSource("hex") == null) brighten(style)
     fun css(argb: Long) = String.format("#%06X", (if (dark) DarkColors.of(argb) else argb) and 0xFFFFFF)
     val hexJson = """{"type":"FeatureCollection","features":[${hexes.joinToString(",") { (corners, color) ->
         val ring = (corners + corners.first()).joinToString(",") { "[${it.second},${it.first}]" }

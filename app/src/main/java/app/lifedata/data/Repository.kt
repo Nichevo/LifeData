@@ -27,6 +27,8 @@ import app.lifedata.core.Spans
 import app.lifedata.core.TripAway
 import app.lifedata.core.TripInfo
 import app.lifedata.processing.DayProcessor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -539,7 +541,7 @@ class Repository(val db: AppDatabase) {
     /** Only the ids of deleted car trips outlive this, so the mileage app's trips don't come straight back. */
     suspend fun deleteEverything() = dataLock.withLock {
         val car = db.trips().allNow().mapNotNull { it.externalId } + db.removed().externalIds()
-        db.clearAllTables()
+        withContext(Dispatchers.IO) { db.clearAllTables() }
         seedIfEmpty()
         db.removed().insertAll(car.distinct().map { RemovedEntity(startMs = 0, endMs = 0, externalId = it) })
     }
