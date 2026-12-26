@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import app.lifedata.data.AppDatabase
 import app.lifedata.data.CategoryEntity
+import app.lifedata.data.HomeWorkEntity
 import app.lifedata.data.OutageEntity
 import app.lifedata.data.PlaceEntity
 import app.lifedata.data.Repository
@@ -36,7 +37,10 @@ class UpgradeTest {
     }
 
     /** Takes out what version 16 added: days worked from home. */
-    private fun withoutVersion16(old: SQLiteDatabase) = old.execSQL("DROP TABLE home_work")
+    private fun withoutVersion16(old: SQLiteDatabase) { withoutVersion17(old); old.execSQL("DROP TABLE home_work") }
+
+    /** Takes out what version 17 added: entries from a time tracker. */
+    private fun withoutVersion17(old: SQLiteDatabase) = old.execSQL("DROP TABLE tracked")
 
     /** Makes the table again without [column], because this SQLite can't drop one. */
     private fun dropColumn(old: SQLiteDatabase, table: String, column: String) {
@@ -51,6 +55,19 @@ class UpgradeTest {
         old.execSQL("INSERT INTO $table ($kept) SELECT $kept FROM before_$table")
         old.execSQL("DROP TABLE before_$table")
         indexes.forEach { old.execSQL(it) }
+    }
+
+    @Test fun `version 16 data opens with its days worked from home, and nothing tracked yet`() = runBlocking {
+        val name = "upgrade16.db"; val row = HomeWorkEntity(1, 20_000, true, 510, 1020, 5)
+        AppDatabase.open(context, name).apply { homeWork().insert(row); close() }
+        SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
+            withoutVersion17(old)
+            old.version = 16
+        }
+        val db = AppDatabase.open(context, name)
+        assertEquals(listOf(row), db.homeWork().allNow())
+        assertEquals(emptyList(), db.tracked().allNow())
+        db.close()
     }
 
     @Test fun `version 15 data opens with no days worked from home yet`() = runBlocking {

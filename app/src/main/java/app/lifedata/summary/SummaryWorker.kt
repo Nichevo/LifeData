@@ -16,6 +16,7 @@ import androidx.work.WorkerParameters
 import android.util.Log
 import app.lifedata.LifeDataApp
 import app.lifedata.R
+import app.lifedata.connect.EarlySync
 import app.lifedata.connect.SleepSync
 import app.lifedata.core.CategoryNode
 import app.lifedata.core.CategoryTree
@@ -50,7 +51,8 @@ class SummaryWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     private val prefs get() = ctx.getSharedPreferences("summary", Context.MODE_PRIVATE)
 
     override suspend fun doWork(): Result {
-        if (SleepSync.inBackground(ctx)) WidgetUpdater.updateAll(ctx)
+        val slept = SleepSync.inBackground(ctx); val tracked = EarlySync.run(ctx)
+        if (slept || tracked) WidgetUpdater.updateAll(ctx)
         val now = LocalDateTime.now()
         val week = if (enabled(ctx)) WeeklySummary.due(now, prefs.getString("sentWeek", null)) else null
         val month = if (recapEnabled(ctx)) MonthRecap.due(now, prefs.getString("sentMonth", null)) else null
@@ -64,7 +66,7 @@ class SummaryWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val visits = db.visits().allNow(); val tripRows = db.trips().allNow(); val places = db.places().allNow()
         val entries = TimeSpent.entries(visits, tripRows, places)
         val trips = TimeSpent.trips(tripRows)
-        val counted = ShownTime(entries, Rollups(tree, TimeSpent.days(visits, places)), tree, emptyList(), db.homeWork().allNow().worked(), db.sleeps().allNow().map { it.toCore() })
+        val counted = ShownTime(entries, Rollups(tree, TimeSpent.days(visits, places)), tree, emptyList(), db.worked(), db.sleeps().allNow().map { it.toCore() })
         week?.let { weekly(it, entries, trips, counted) }
         month?.let { monthly(it, entries, trips, counted) }
         return Result.success()

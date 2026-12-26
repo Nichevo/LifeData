@@ -9,11 +9,31 @@ import app.lifedata.core.Rollups
 import app.lifedata.core.Sleep
 import app.lifedata.core.Span
 import app.lifedata.core.TimeEntry
+import app.lifedata.core.Tracked
 import app.lifedata.core.WorkHours
+import app.lifedata.core.Worked
 import java.time.LocalDate
 
-/** The days you worked from home, leaving out the ones you said you didn't. */
-fun List<HomeWorkEntity>.worked(): List<HomeWorkDay> = filter { it.worked }.map { it.toCore() }
+/** When you were working, from what you've said about days and what your time tracker has. */
+fun workedFrom(said: List<HomeWorkEntity>, tracked: List<TrackedEntity>): Worked =
+    Worked(said.filter { it.worked }.map { it.toCore() }, said.map { it.date }.toSet(), tracked.map { it.toCore() })
+
+suspend fun AppDatabase.worked(): Worked = workedFrom(homeWork().allNow(), tracked().allNow())
+
+/** Takes back what you said about [date], so your time tracker's hours count again. */
+suspend fun Repository.forgetHomeWork(date: LocalDate) = noted(ChangeWhat.HOME_WORK) {
+    db.homeWork().allNow().filter { it.day == date.toEpochDay() }.forEach { db.homeWork().delete(it.id) }
+}
+
+/** Keeps [list], the entries your time tracker has in [window], in place of what was kept for then. True if anything changed. */
+suspend fun Repository.keepTracked(window: Span, list: List<Tracked>): Boolean = edit {
+    val had = db.tracked().allNow().filter { it.endMs > window.startMs && it.startMs < window.endMs }.map { it.toCore() }
+    val new = list.filter { it.endMs > window.startMs && it.startMs < window.endMs }.sortedBy { it.startMs }
+    if (new.toSet() == had.toSet() && new.size == had.size) return@edit false
+    db.tracked().deleteBetween(window.startMs, window.endMs)
+    db.tracked().insertAll(new.map { TrackedEntity(externalId = it.id, startMs = it.startMs, endMs = it.endMs, activity = it.activity, work = it.work) })
+    true
+}
 
 /** Says you worked from home on these days, between the times each one has. */
 suspend fun Repository.workedFromHome(list: List<HomeWorkDay>, now: Long = System.currentTimeMillis()) = noted(ChangeWhat.HOME_WORK) { noting ->
@@ -46,14 +66,14 @@ private suspend fun Repository.say(row: HomeWorkEntity): Long {
  */
 class ShownTime(
     entries: List<TimeEntry>, rollups: Rollups, tree: CategoryTree, /** Sleep to show apart from Home. */ val asleep: List<Asleep>,
-    worked: List<HomeWorkDay> = emptyList(), /** All the sleep that's known: none of it is work. */ slept: List<Asleep> = asleep,
+    worked: Worked = Worked.NONE, /** All the sleep that's known: none of it is work. */ slept: List<Asleep> = asleep,
 ) {
     /** When you were working from home, if you were at home. */
-    val working: List<Span> = HomeWork.spans(worked, rollups.days, slept)
+    val working: List<Span> = worked.spans(rollups.days, slept)
     val entries: List<TimeEntry> = Sleep.split(HomeWork.split(entries, working, tree), asleep, tree)
     /** Your groups, with the ones that are only for show. */
-    val tree: CategoryTree = tree.let { if (worked.isEmpty()) it else HomeWork.tree(it) }.let { if (asleep.isEmpty()) it else Sleep.tree(it) }
-    val rollups: Rollups = if (asleep.isEmpty() && worked.isEmpty()) rollups else Rollups(this.tree, rollups.days, asleep = asleep)
+    val tree: CategoryTree = tree.let { if (worked.isEmpty) it else HomeWork.tree(it) }.let { if (asleep.isEmpty()) it else Sleep.tree(it) }
+    val rollups: Rollups = if (asleep.isEmpty() && worked.isEmpty) rollups else Rollups(this.tree, rollups.days, asleep = asleep)
 
     /** Time worked from home in [from] until [to]. */
     fun fromHomeMs(from: Long, to: Long): Long = entries.filter { it.categoryId == HomeWork.ID }.sumOf { (minOf(it.endMs, to) - maxOf(it.startMs, from)).coerceAtLeast(0) }

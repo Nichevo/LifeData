@@ -213,3 +213,13 @@ interface ChangeDao {
     @Query("SELECT * FROM changes WHERE atMs >= :fromMs ORDER BY id DESC") suspend fun sinceNow(fromMs: Long): List<ChangeEntity>
     @Query("DELETE FROM changes WHERE atMs < :ms") suspend fun deleteOlderThan(ms: Long)
 }
+
+@Dao
+interface TrackedDao {
+    @Query("SELECT * FROM tracked ORDER BY startMs, id") fun all(): Flow<List<TrackedEntity>>
+    @Query("SELECT * FROM tracked ORDER BY startMs, id") suspend fun allNow(): List<TrackedEntity>
+    @Insert suspend fun insertAll(t: List<TrackedEntity>)
+    @Query("DELETE FROM tracked WHERE endMs > :from AND startMs < :to") suspend fun deleteBetween(from: Long, to: Long)
+    @Query("UPDATE tracked SET work = :work WHERE activity = :activity") suspend fun setWork(activity: String, work: Boolean)
+    @Query("DELETE FROM tracked") suspend fun deleteAll()
+}

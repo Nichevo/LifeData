@@ -20,6 +20,7 @@ import app.lifedata.R
 import app.lifedata.core.CategoryNode
 import app.lifedata.core.CategoryTree
 import app.lifedata.core.HomeWork
+import app.lifedata.connect.EarlySync
 import app.lifedata.core.HomeWorkDay
 import app.lifedata.data.TimeSpent
 import app.lifedata.data.notFromHome
@@ -46,7 +47,8 @@ object HomeWorkAsk {
     suspend fun check(context: Context) = turn.withLock {
         val prefs = HomeWorkPrefs(context)
         // Only when you're known to be staying put, not on your way out of the door.
-        if (!prefs.ask || !TrackingPrefs(context).stillHere) return@withLock
+        // With your hours coming from EARLY there's no need to ask.
+        if (!prefs.ask || EarlySync.connected(context) || !TrackingPrefs(context).stillHere) return@withLock
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return@withLock
         val db = (context.applicationContext as LifeDataApp).db
         val now = System.currentTimeMillis()

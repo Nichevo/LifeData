@@ -76,7 +76,7 @@ class MainActivity : FragmentActivity() {
         // Re-lock after 2 minutes in the background.
         if (vm.leftAtMs > 0 && SystemClock.elapsedRealtime() - vm.leftAtMs > 120_000) vm.unlocked.value = false
         if (!vm.unlocked.value) askUnlock()
-        if (System.currentTimeMillis() - sleepLookedMs > 600_000) { sleepLookedMs = System.currentTimeMillis(); vm.syncSleep() }
+        if (System.currentTimeMillis() - sleepLookedMs > 600_000) { sleepLookedMs = System.currentTimeMillis(); vm.syncSleep(); vm.syncEarly() }
         // Pick up new car trips from the mileage app whenever LifeData is opened.
         val prefs = SyncPrefs(this)
         if (System.currentTimeMillis() - prefs.mileageLastMs > 120_000 && app.lifedata.sync.DropboxSync(this).isConnected) {

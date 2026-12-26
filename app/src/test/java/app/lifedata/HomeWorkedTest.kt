@@ -6,12 +6,16 @@ import androidx.test.core.app.ApplicationProvider
 import app.lifedata.core.DayFeed
 import app.lifedata.core.HomeWorkDay
 import app.lifedata.core.LocalDays
+import app.lifedata.core.Span
+import app.lifedata.core.Tracked
 import app.lifedata.core.WorkHours
 import app.lifedata.data.AppDatabase
 import app.lifedata.data.PlaceEntity
 import app.lifedata.data.Repository
 import app.lifedata.data.VisitEntity
 import app.lifedata.data.changeUsualHours
+import app.lifedata.data.forgetHomeWork
+import app.lifedata.data.keepTracked
 import app.lifedata.data.dayFeed
 import app.lifedata.data.notFromHome
 import app.lifedata.data.undoChange
@@ -28,6 +32,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** What you've said about working from home. */
@@ -39,7 +44,7 @@ class HomeWorkedTest {
     private val day = LocalDate.of(2026, 12, 15)
     private val usual = WorkHours()
     private fun usually(d: LocalDate) = HomeWorkDay(d, usual.startMin, usual.endMin)
-    private suspend fun worked() = db.homeWork().allNow().worked()
+    private suspend fun worked() = db.worked().said
 
     @Before fun open() = runBlocking {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
@@ -70,6 +75,18 @@ class HomeWorkedTest {
         repo.workedFromHome(listOf(usually(day), usually(day.plusDays(1))))
         repo.deleteDay(days.startOf(day), days.startOf(day.plusDays(1)))
         assertEquals(listOf(usually(day.plusDays(1))), worked())
+    }
+
+    @Test fun `hours from the tracker follow it, and give way to yours`() = runBlocking {
+        val days = LocalDays(ZoneId.systemDefault()); val from = days.startOf(day); val h = 3_600_000L
+        val whole = Span(from, days.startOf(day.plusDays(1)))
+        val a = Tracked("a", from + 9 * h, from + 12 * h, "Planning"); val b = Tracked("b", from + 12 * h, from + 13 * h, "Break", work = false)
+        assertTrue(repo.keepTracked(whole, listOf(a, b))); assertFalse(repo.keepTracked(whole, listOf(a, b)))
+        assertEquals(listOf(Span(a.startMs, a.endMs)), db.worked().spans(days))
+        repo.notFromHome(day); assertEquals(emptyList(), db.worked().spans(days))
+        repo.forgetHomeWork(day); db.tracked().setWork("Break", true)
+        assertEquals(listOf(Span(a.startMs, b.endMs)), db.worked().spans(days))
+        assertTrue(repo.keepTracked(whole, listOf(a.copy(endMs = from + 10 * h)))); assertEquals(listOf(Span(a.startMs, from + 10 * h)), db.worked().spans(days))
     }
 
     @Test fun `the day's file counts it as Work, and the visit stays Home`() = runBlocking {
