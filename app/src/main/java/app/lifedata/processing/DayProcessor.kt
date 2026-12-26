@@ -16,6 +16,7 @@ import app.lifedata.core.ImportedTrip
 import app.lifedata.core.KnownPlace
 import app.lifedata.core.Pauses
 import app.lifedata.core.PlaceMatcher
+import app.lifedata.core.RouteRules
 import app.lifedata.core.Segment
 import app.lifedata.core.Span
 import app.lifedata.core.Spans
@@ -23,6 +24,7 @@ import app.lifedata.core.TripSegment
 import app.lifedata.core.VisitDetector
 import app.lifedata.core.VisitSegment
 import app.lifedata.data.AppDatabase
+import app.lifedata.data.Derived
 import app.lifedata.data.PlaceEntity
 import app.lifedata.data.PointEntity
 import app.lifedata.data.TripEntity
@@ -31,6 +33,8 @@ import app.lifedata.data.VisitEntity
 import app.lifedata.data.VisitEntity.Companion.FIXED_END
 import app.lifedata.data.VisitEntity.Companion.FIXED_START
 import app.lifedata.data.dataLock
+import app.lifedata.data.fits
+import app.lifedata.data.toCore
 import app.lifedata.data.toVisit
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
@@ -119,8 +123,9 @@ class DayProcessor(private val db: AppDatabase, private val zone: () -> ZoneId =
             db.trips().betweenNow(toMs - 1, toMs + 1).filter { it.source == "auto" }.maxOfOrNull { it.endMs } ?: toMs)
         val readTo = if (past) minOf(cutoff + DAY_MS, now) else toMs
         val raw = db.points().between(minOf(lastStay, tripAcross, edge), readTo)
-        val outages = db.outages().between(raw.firstOrNull()?.timeMs ?: return, readTo).map { Span(it.startMs, it.endMs) }
-        val segments = Gaps.split(raw.map { it.toGeo() }, outages).flatMap { detector.detect(it) }.filter { it.startMs < cutoff }
+        val (paused, outages) = db.outages().between(raw.firstOrNull()?.timeMs ?: return, readTo).partition { it.paused }
+            .let { (p, o) -> p.map { Span(it.startMs, it.endMs) } to o.map { Span(it.startMs, it.endMs) } }
+        val segments = Gaps.split(raw.map { it.toGeo() }, outages, paused).flatMap { detector.detect(it) }.filter { it.startMs < cutoff }
         val firstStart = segments.firstOrNull()?.startMs ?: return
         val until = maxOf(readTo, segments.maxOf { it.endMs })
 
@@ -139,7 +144,7 @@ class DayProcessor(private val db: AppDatabase, private val zone: () -> ZoneId =
         val yours = keptVisits.filter { it.isKept }.map { Held(it.id, it.span, it.fixed and FIXED_START == 0, it.fixed and FIXED_END == 0) }
         val gone = removed.map { Held(-it.id, Span(it.startMs, it.endMs), it.fixed and FIXED_START == 0, it.fixed and FIXED_END == 0) }
 
-        val (stays, walks) = joinWithinAreas(segments, places, (fixed + yours + gone).map { it.span })
+        val (stays, walks) = joinWithinAreas(segments, places, (fixed + yours + gone).map { it.span } + paused)
         val held = Corrections.follow(fixed + yours + gone, stays.map { Span(it.startMs, it.endMs) })
 
         oldVisits.forEach { db.visits().delete(it.id) }
@@ -187,6 +192,22 @@ class DayProcessor(private val db: AppDatabase, private val zone: () -> ZoneId =
         keptTrips.forEach { t -> corrected[t.id]?.let { if (it != t) db.trips().update(it) } }
         db.visits().insertAll(visits)
         db.trips().insertAll(trips)
+        followRouteRules(firstStart, until)
+    }
+
+    /**
+     * Gives trips just detected the type you've said that route always has. Only once you've arrived,
+     * because until then nobody knows which route it is.
+     */
+    private suspend fun followRouteRules(fromMs: Long, toMs: Long) {
+        val rules = db.routeRules().allNow().ifEmpty { return }
+        val from = fromMs - DAY_MS; val to = toMs + DAY_MS
+        val byId = db.trips().betweenNow(from, to).associateBy { it.id }
+        Derived.journeys(db.visits().betweenNow(from, to), byId.values.toList(), db.places().allNow(), db.journeyMarks().allNow()).forEach { j ->
+            val rule = rules.lastOrNull { r -> r.toCore()?.covers(j.fromId, j.toId) == true }?.toCore() ?: return@forEach
+            val t = byId[RouteRules.mainLeg(j).tripId]?.takeIf { it.source == "auto" && it.mode != rule.mode.name && it.endMs > fromMs } ?: return@forEach
+            if (db.fits(t, rule.mode)) db.trips().update(t.copy(mode = rule.mode.name))
+        }
     }
 
     /**
@@ -229,12 +250,15 @@ class DayProcessor(private val db: AppDatabase, private val zone: () -> ZoneId =
         PlaceMatcher.match(lat, lon, places.map { KnownPlace(it.id, it.name, it.lat, it.lon, it.radiusM, it.categoryId, Area.decode(it.area)) })
             ?.let { m -> places.first { it.id == m.id } }
 
+    /** Unless you've deleted that group. */
+    private suspend fun existing(categoryId: Long) = db.categories().byIdNow(categoryId)?.id ?: CategoryTree.OTHER_ID
+
     private suspend fun matchOrCreate(v: VisitSegment, places: MutableList<PlaceEntity>): PlaceEntity {
         match(v, places)?.let { return it }
         val hour = Instant.ofEpochMilli(v.startMs).atZone(zone()).hour
         // Only the first place you sleep is taken as home; later nights away are just nights away.
         val overnight = v.durationMs > 5 * 3_600_000L && hour >= 18 && places.none { it.categoryId == CategoryTree.HOME_ID }
-        val category = AutoCategorise.forNewPlace(null, listOf(hour), if (overnight) 3 else 0)
+        val category = existing(AutoCategorise.forNewPlace(null, listOf(hour), if (overnight) 3 else 0))
         val p = PlaceEntity(
             name = "Place near %.4f, %.4f".format(v.lat, v.lon),
             lat = v.lat, lon = v.lon,
@@ -281,7 +305,7 @@ class DayProcessor(private val db: AppDatabase, private val zone: () -> ZoneId =
                 val p = PlaceEntity(
                     name = iv.name ?: "Place near %.4f, %.4f".format(iv.lat, iv.lon),
                     lat = iv.lat, lon = iv.lon, radiusM = 80.0,
-                    categoryId = AutoCategorise.forNewPlace(iv.semanticType, emptyList(), 0),
+                    categoryId = existing(AutoCategorise.forNewPlace(iv.semanticType, emptyList(), 0)),
                     googlePlaceId = iv.googlePlaceId,
                 )
                 p.copy(id = db.places().insert(p)).also { places += it }

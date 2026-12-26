@@ -32,9 +32,13 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * Time with nothing recorded, and the visits either side of it that could be stretched to fill it.
- * [removed] means you deleted what was there, so it isn't the recorder's doing.
+ * [removed] means you deleted what was there and [paused] that you'd paused recording, so neither is
+ * the recorder's doing.
  */
-data class Gap(val span: Span, val before: VisitEntity?, val after: VisitEntity?, val removed: Boolean)
+data class Gap(val span: Span, val before: VisitEntity?, val after: VisitEntity?, val removed: Boolean, val paused: Boolean = false) {
+    /** Time that should have been recorded and wasn't. */
+    val missed: Boolean get() = !removed && !paused
+}
 
 class Repository(val db: AppDatabase) {
 
@@ -75,18 +79,23 @@ class Repository(val db: AppDatabase) {
         if (to <= fromMs) return emptyList()
         val first = listOfNotNull(db.visits().nextStart(0), db.trips().nextStart(0)).minOrNull() ?: return emptyList()
         val recorded = db.visits().betweenNow(fromMs, to).map { it.span } + db.trips().betweenNow(fromMs, to).map { Span(it.startMs, it.endMs) }
-        return Gaps.of(recorded, fromMs, to, first).mapNotNull { hole ->
+        return Gaps.of(recorded, fromMs, to, first).flatMap { hole ->
             val start = if (hole.startMs > fromMs) hole.startMs
                 else listOfNotNull(db.visits().previousEnd(fromMs), db.trips().previousEnd(fromMs)).maxOrNull() ?: hole.startMs
             val end = if (hole.endMs < to) hole.endMs
-                else listOfNotNull(db.visits().nextStart(to), db.trips().nextStart(to)).minOrNull() ?: if (stopped) now else return@mapNotNull null
-            val span = Span(start, end)
-            val gone = db.removed().spansBetween(start, end).sumOf { minOf(it.endMs, end) - maxOf(it.startMs, start) }
-            Gap(span,
-                before = db.visits().betweenNow(start - 1, start + 1).firstOrNull { it.endMs == start },
-                after = db.visits().betweenNow(end - 1, end + 1).firstOrNull { it.startMs == end },
-                removed = gone * 2 > span.ms)
+                else listOfNotNull(db.visits().nextStart(to), db.trips().nextStart(to)).minOrNull() ?: if (stopped) now else return@flatMap emptyList()
+            val paused = db.outages().between(start, end).filter { it.paused }.map { Span(it.startMs, it.endMs) }
+            Gaps.byPause(Span(start, end), paused).filter { it.first.endMs > fromMs && it.first.startMs < to }.map { (span, byYou) -> gap(span, byYou) }
         }
+    }
+
+    private suspend fun gap(span: Span, paused: Boolean): Gap {
+        val (start, end) = span
+        val gone = db.removed().spansBetween(start, end).sumOf { minOf(it.endMs, end) - maxOf(it.startMs, start) }
+        return Gap(span,
+            before = db.visits().betweenNow(start - 1, start + 1).firstOrNull { it.endMs == start },
+            after = db.visits().betweenNow(end - 1, end + 1).firstOrNull { it.startMs == end },
+            removed = gone * 2 > span.ms, paused = paused)
     }
 
     /** You were still at the place before the gap, or already at the one after it. */
@@ -108,14 +117,14 @@ class Repository(val db: AppDatabase) {
     suspend fun health(days: LocalDays, stopped: Boolean, gpsSince: Long?, count: Int = 28, now: Long = System.currentTimeMillis()): Health? {
         val first = listOfNotNull(db.visits().nextStart(0), db.trips().nextStart(0)).minOrNull() ?: return null
         val from = days.startOf(days.date(now).minusDays(count - 1L))
-        val missed = gaps(from, now, stopped, now).filter { !it.removed }.map { it.span }
+        val missed = gaps(from, now, stopped, now).filter { it.missed }.map { it.span }
         val list = Recorded.byDay(missed, days, count, first, now)
         val noted = db.gpsOn().firstMs() ?: gpsSince ?: now
         val gps = Recorded.gpsFrom(db.points().phoneTimes(from, noted)) + db.gpsOn().since(from).map { Span(it.startMs, it.endMs) } + listOfNotNull(gpsSince?.let { Span(it, now) })
         val h = Health(list, Recorded.perDay(gps, days, list.map { it.date }), noted.takeIf { days.startOf(days.date(it)) > maxOf(from, first) }, false)
         val worst = h.worst ?: return h
         val day = Span(days.startOf(worst.date), days.startOf(worst.date.plusDays(1)))
-        val off = Covered(db.outages().between(day.startMs, day.endMs).map { Span(it.startMs, it.endMs) })
+        val off = Covered(db.outages().between(day.startMs, day.endMs).filter { !it.paused }.map { Span(it.startMs, it.endMs) })
         return h.copy(worstWasOff = missed.filter { it.overlaps(day) }.sumOf { off.coveredMs(Span(maxOf(it.startMs, day.startMs), minOf(it.endMs, day.endMs))) } * 2 >= worst.missedMs)
     }
 
@@ -132,7 +141,7 @@ class Repository(val db: AppDatabase) {
     // Detection replaces automatic rows as it runs, and the visit you're in is drawn longer than
     // it is saved. So every correction starts from the saved row, not from the copy on screen.
 
-    private suspend fun <T> edit(block: suspend () -> T): T = dataLock.withLock { db.withTransaction { block() } }
+    internal suspend fun <T> edit(block: suspend () -> T): T = dataLock.withLock { db.withTransaction { block() } }
 
     private fun overlapMs(aStart: Long, aEnd: Long, bStart: Long, bEnd: Long) = minOf(aEnd, bEnd) - maxOf(aStart, bStart)
 
@@ -141,7 +150,7 @@ class Repository(val db: AppDatabase) {
             .filter { overlapMs(it.startMs, it.endMs, v.startMs, v.endMs) * 2 >= minOf(it.endMs - it.startMs, v.endMs - v.startMs) }
             .maxWithOrNull(compareBy<VisitEntity> { it.placeId == v.placeId }.thenBy { overlapMs(it.startMs, it.endMs, v.startMs, v.endMs) })
 
-    private suspend fun saved(t: TripEntity): TripEntity? = db.trips().byIdNow(t.id)
+    internal suspend fun saved(t: TripEntity): TripEntity? = db.trips().byIdNow(t.id)
         ?: db.trips().betweenNow(t.startMs, t.endMs).maxByOrNull { overlapMs(it.startMs, it.endMs, t.startMs, t.endMs) }
 
     private suspend fun editVisit(visit: VisitEntity, change: (VisitEntity) -> VisitEntity) = edit { saved(visit)?.let { db.visits().update(change(it)) } }
@@ -367,28 +376,27 @@ class Repository(val db: AppDatabase) {
         val into = db.places().byIdNow(intoId) ?: return
         db.visits().movePlace(from.id, into.id)
         db.places().delete(from.id)
+        movePlaceInRules(from.id, into.id)
         // A spot just next door (GPS drift at home, say) should match [into] from now on too,
         // so widen its catch area to reach it, within reason.
         val d = Geo.distanceM(from.lat, from.lon, into.lat, into.lon)
         if (into.area == null && d <= 250 && d + 25 > into.radiusM) db.places().update(into.copy(radiusM = d + 25))
     }
 
-    /** Finds or creates a category path such as [Shopping, Supermarkets]; returns the last id. */
+    /** Finds or creates a category path such as [Shopping, Supermarkets]; returns the last id. It stops short of a group you've deleted. */
     suspend fun ensurePath(names: List<String>): Long? {
         var parent: Long? = null
         for ((i, n) in names.withIndex()) {
             val found = db.categories().find(n, parent)
+            if (found?.gone == true) return parent
             parent = found?.id ?: run {
                 if (i == 0) return null // never invent new top-level categories
                 val color = db.categories().allNow().first { it.id == parent }.colorArgb
-                db.categories().insert(CategoryEntity(name = n, parentId = parent, colorArgb = color))
+                db.categories().insert(CategoryEntity(name = n, parentId = parent, colorArgb = color, autoName = n))
             }
         }
         return parent
     }
-
-    suspend fun addGroup(name: String, parentId: Long, colorArgb: Long): Long =
-        db.categories().insert(CategoryEntity(name = name, parentId = parentId, colorArgb = colorArgb))
 
     suspend fun addManualVisit(placeId: Long, startMs: Long, endMs: Long) = edit {
         if (endMs <= startMs) return@edit

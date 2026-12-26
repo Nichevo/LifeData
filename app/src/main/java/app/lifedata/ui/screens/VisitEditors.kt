@@ -177,6 +177,7 @@ private fun NewPlaceDialog(typed: String, nearLat: Double?, nearLon: Double?, on
 /** Asked before two places become one, because nothing can take them apart again. */
 @Composable
 fun MergeDialog(vm: MainViewModel, from: PlaceEntity, into: PlaceEntity, onClose: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val visits by remember(from.id) { vm.visitsForPlace(from.id) }.collectAsState(initial = null)
     AlertDialog(
         onDismissRequest = onClose,
@@ -186,7 +187,7 @@ fun MergeDialog(vm: MainViewModel, from: PlaceEntity, into: PlaceEntity, onClose
             Text("${when (n) { null -> "The visits"; 1 -> "The one visit"; else -> "All $n visits" }} to ${from.name} will move to ${into.name}, and ${from.name} will be removed. " +
                 "New visits there will count as ${into.name}. This can't be undone.")
         },
-        confirmButton = { TextButton(onClick = { vm.io { vm.repo.mergePlaces(from, into) }; onClose() }) { Text("Merge") } },
+        confirmButton = { TextButton(onClick = { vm.io { vm.repo.mergePlaces(from, into); app.lifedata.feed.FeedPrefs(context).placeMerged(from.id, into.id) }; onClose() }) { Text("Merge") } },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
     )
 }

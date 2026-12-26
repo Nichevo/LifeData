@@ -130,6 +130,32 @@ class GapsTest {
         assertTrue(gaps().single().removed)
     }
 
+    @Test fun `a pause is cut out even if you were back where you started`() = runBlocking {
+        stay(home, t(8), t(14)); stay(home, t(18), t(22))
+        db.outages().insert(OutageEntity(startMs = t(14), endMs = t(18), paused = true))
+        processor.processWindow(t(0), t(22))
+        assertEquals(listOf(Triple(homeId, t(8), t(14)), Triple(homeId, t(18), t(22))), visits())
+        val g = gaps().single()
+        assertEquals(Span(t(14), t(18)), g.span)
+        assertTrue(g.paused); assertFalse(g.missed)
+        val days = app.lifedata.core.LocalDays(ZoneOffset.UTC)
+        assertEquals(0L, repo.health(days, stopped = false, gpsSince = null, now = t(22))!!.missedMs)
+    }
+
+    @Test fun `time missed after a pause is told apart from it`() = runBlocking {
+        stay(home, t(8), t(14)); stay(work, t(20), t(22))
+        db.outages().insert(OutageEntity(startMs = t(14), endMs = t(18), paused = true)); db.outages().insert(OutageEntity(startMs = t(18), endMs = t(20)))
+        processor.processWindow(t(0), t(22))
+        assertEquals(listOf(Span(t(14), t(18)) to true, Span(t(18), t(20)) to false), gaps().map { it.span to it.paused })
+        assertEquals(homeId to null, gaps()[0].before?.placeId to gaps()[0].after?.placeId)
+    }
+
+    @Test fun `a pause still going on shows up to now`() = runBlocking {
+        stay(home, t(8), t(14)); processor.processWindow(t(0), t(14))
+        db.outages().insert(OutageEntity(startMs = t(14), endMs = t(18), paused = true))
+        assertEquals(Span(t(14), t(16)) to true, gaps(stopped = true, now = t(16)).single().let { it.span to it.paused })
+    }
+
     @Test fun `notes are exported, except at private places`() = runBlocking {
         afternoonOff()
         db.visits().allNow().forEach { repo.setNote(it, "Note at ${it.placeId}") }

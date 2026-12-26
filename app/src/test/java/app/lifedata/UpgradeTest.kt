@@ -4,6 +4,8 @@ import android.app.Application
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import app.lifedata.data.AppDatabase
+import app.lifedata.data.CategoryEntity
+import app.lifedata.data.OutageEntity
 import app.lifedata.data.PlaceEntity
 import app.lifedata.data.TripEntity
 import app.lifedata.data.VisitEntity
@@ -20,6 +22,32 @@ import kotlin.test.assertEquals
 class UpgradeTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
 
+    /** Takes out what version 13 added: rules for routes, pauses, and what's remembered about groups you change. */
+    private fun withoutVersion13(old: SQLiteDatabase) {
+        old.execSQL("DROP TABLE route_rules")
+        old.execSQL("DROP TABLE categories")
+        old.execSQL("CREATE TABLE categories (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, parentId INTEGER, colorArgb INTEGER NOT NULL)")
+        old.execSQL("INSERT INTO categories VALUES (3, 'Social', NULL, 7), (9, 'Friends', 3, 8)")
+        old.execSQL("DROP TABLE outages")
+        old.execSQL("CREATE TABLE outages (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, startMs INTEGER NOT NULL, endMs INTEGER NOT NULL)")
+        old.execSQL("CREATE INDEX index_outages_startMs ON outages (startMs)")
+        old.execSQL("INSERT INTO outages VALUES (1, 100, 200)")
+    }
+
+    @Test fun `version 12 data opens with its groups and outages as they were`() = runBlocking {
+        val name = "upgrade12.db"
+        AppDatabase.open(context, name).apply { visits().allNow(); close() }
+        SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
+            withoutVersion13(old)
+            old.version = 12
+        }
+        val db = AppDatabase.open(context, name)
+        assertEquals(listOf(CategoryEntity(3, "Social", null, 7), CategoryEntity(9, "Friends", 3, 8)), db.categories().allNow())
+        assertEquals(listOf(OutageEntity(1, 100, 200)), db.outages().between(0, Long.MAX_VALUE))
+        assertEquals(emptyList(), db.routeRules().allNow())
+        db.close()
+    }
+
     /** Takes out what version 12 added: time with GPS on, and what you've said about journeys and trips away. */
     private fun withoutVersion12(old: SQLiteDatabase) = listOf("gps_on", "journey_marks", "away_edits").forEach { old.execSQL("DROP TABLE $it") }
 
@@ -28,7 +56,7 @@ class UpgradeTest {
         val trip = TripEntity(7, 100, 200, 1500.0, "WALKING", "manual", title = "Lunch")
         AppDatabase.open(context, name).apply { trips().insertAll(listOf(trip)); close() }
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
-            withoutVersion12(old)
+            withoutVersion13(old); withoutVersion12(old)
             old.version = 11
         }
         val db = AppDatabase.open(context, name)
@@ -54,7 +82,7 @@ class UpgradeTest {
         val name = "upgrade10.db"
         AppDatabase.open(context, name).apply { visits().allNow(); close() }
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
-            withoutVersion12(old); withoutVersion11(old)
+            withoutVersion13(old); withoutVersion12(old); withoutVersion11(old)
             old.version = 10
         }
         val db = AppDatabase.open(context, name)
@@ -79,7 +107,7 @@ class UpgradeTest {
         val name = "upgrade9.db"
         AppDatabase.open(context, name).apply { visits().allNow(); close() }
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
-            withoutVersion12(old); withoutVersion11(old); withoutVersion10(old)
+            withoutVersion13(old); withoutVersion12(old); withoutVersion11(old); withoutVersion10(old)
             old.version = 9
         }
         val db = AppDatabase.open(context, name)
@@ -96,7 +124,7 @@ class UpgradeTest {
         AppDatabase.open(context, name).apply { visits().allNow(); close() }
         // Put the tables back to how version 8 had them.
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
-            withoutVersion12(old); withoutVersion11(old); withoutVersion10(old)
+            withoutVersion13(old); withoutVersion12(old); withoutVersion11(old); withoutVersion10(old)
             old.execSQL("DROP TABLE removed")
             old.execSQL("DROP TABLE visits")
             old.execSQL("CREATE TABLE visits (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, startMs INTEGER NOT NULL, endMs INTEGER NOT NULL, placeId INTEGER NOT NULL, categoryOverrideId INTEGER, source TEXT NOT NULL, locked INTEGER NOT NULL, note TEXT)")

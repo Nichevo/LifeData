@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import java.io.OutputStream
 
 @Database(
-    entities = [PointEntity::class, CategoryEntity::class, PlaceEntity::class, VisitEntity::class, TripEntity::class, ActivityEntity::class, GoalEntity::class, RemovedEntity::class, OutageEntity::class, GpsOnEntity::class, JourneyMarkEntity::class, AwayEditEntity::class],
+    entities = [PointEntity::class, CategoryEntity::class, PlaceEntity::class, VisitEntity::class, TripEntity::class, ActivityEntity::class, GoalEntity::class, RemovedEntity::class, OutageEntity::class, GpsOnEntity::class, JourneyMarkEntity::class, AwayEditEntity::class, RouteRuleEntity::class],
     version = AppDatabase.VERSION,
     exportSchema = true,
 )
@@ -27,10 +27,11 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun gpsOn(): GpsOnDao
     abstract fun journeyMarks(): JourneyMarkDao
     abstract fun awayEdits(): AwayEditDao
+    abstract fun routeRules(): RouteRuleDao
 
     companion object {
         const val NAME = "lifedata.db"
-        const val VERSION = 12
+        const val VERSION = 13
         fun create(context: Context): AppDatabase {
             app.lifedata.sync.RestoreFiles.applyPending(context.getDatabasePath(NAME))
             return open(context, NAME)
@@ -38,7 +39,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun open(context: Context, name: String): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                 .build()
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -112,6 +113,14 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_gps_on_startMs` ON `gps_on` (`startMs`)")
                 db.execSQL("CREATE TABLE IF NOT EXISTS `journey_marks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL, `together` INTEGER NOT NULL)")
                 db.execSQL("CREATE TABLE IF NOT EXISTS `away_edits` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL, `name` TEXT, `hidden` INTEGER NOT NULL, `dates` INTEGER NOT NULL)")
+            }
+        }
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE categories ADD COLUMN autoName TEXT")
+                db.execSQL("ALTER TABLE categories ADD COLUMN gone INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE outages ADD COLUMN paused INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `route_rules` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `placeA` INTEGER NOT NULL, `placeB` INTEGER NOT NULL, `mode` TEXT NOT NULL)")
             }
         }
     }

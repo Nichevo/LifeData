@@ -44,6 +44,7 @@ import app.lifedata.core.Pauses
 import app.lifedata.core.TrackPoint
 import app.lifedata.core.TripStats
 import app.lifedata.core.TripStatsResult
+import app.lifedata.data.routeOffer
 import app.lifedata.processing.DayProcessor
 import app.lifedata.processing.Elevation
 import app.lifedata.ui.Card
@@ -113,6 +114,8 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
 
     val mode = modeOf(trip?.mode ?: "UNKNOWN")
     var choosing by remember { mutableStateOf(false) }
+    // Whether to call every trip on this route what you've just called this one.
+    var offer by remember { mutableStateOf<app.lifedata.data.RouteOffer?>(null) }
     val onFoot = mode == app.lifedata.core.TravelMode.WALKING || mode == app.lifedata.core.TravelMode.RUNNING
     val s = stats
     val dayFmt = DateTimeFormatter.ofPattern("EEEE d MMMM")
@@ -143,6 +146,7 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
                 Text("  ${modeName(mode)}${when (trip?.source) { "manual" -> " (set by you)"; "mileagelog" -> " (from your mileage app)"; else -> "" }}", color = Ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 androidx.compose.material3.OutlinedButton(onClick = { choosing = true }, enabled = trip != null) { Text("Wrong? Change") }
             }
+            offer?.let { o -> RouteOfferCard(vm, o, places) { offer = null } }
             nextTrip?.takeIf { it.source != "mileagelog" && trip?.source != "mileagelog" }?.let { nt ->
                 val gap = nt.startMs - endMs
                 androidx.compose.material3.OutlinedButton(
@@ -278,7 +282,10 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
     }
     viewing?.let { i -> photos?.let { app.lifedata.ui.PhotoViewer(it, i) { viewing = null } } }
     if (choosing) trip?.let { t ->
-        ModePicker(mode, onPick = { m -> vm.io { vm.repo.setTripMode(t, m) }; choosing = false }, onDismiss = { choosing = false })
+        ModePicker(mode, onPick = { m ->
+            choosing = false; offer = null
+            vm.io { vm.repo.setTripMode(t, m); offer = vm.repo.routeOffer(t, mode, m) }
+        }, onDismiss = { choosing = false })
     }
 }
 

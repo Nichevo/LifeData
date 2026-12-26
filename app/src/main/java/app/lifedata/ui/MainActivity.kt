@@ -70,7 +70,8 @@ class MainActivity : FragmentActivity() {
         vm.rollDay()
         hidePreview()
         // If Android stopped the recorder and refused to restart it in the background, start it now.
-        if (TrackingPrefs(this).enabled && !TrackingService.running) TrackingService.start(this)
+        // The same start ends a pause that the phone slept through the end of.
+        TrackingPrefs(this).let { if (it.enabled && (!TrackingService.running || it.pausedUntilMs > 0 && !it.paused)) TrackingService.start(this) }
         // Re-lock after 2 minutes in the background.
         if (vm.leftAtMs > 0 && SystemClock.elapsedRealtime() - vm.leftAtMs > 120_000) vm.unlocked.value = false
         if (!vm.unlocked.value) askUnlock()
@@ -181,7 +182,7 @@ class MainActivity : FragmentActivity() {
                         ) { e ->
                             app.lifedata.ui.screens.TripScreen(vm, e.arguments!!.getLong("start"), e.arguments!!.getLong("end"), onBack = { nav.popBackStack() })
                         }
-                        composable("trends") { TrendsScreen(vm, onDrill = { p, d, id -> nav.navigate("drill/$p/$d/$id") }, onPlaces = { nav.navigate("places") }) }
+                        composable("trends") { TrendsScreen(vm, onDrill = { p, d, id -> nav.navigate("drill/$p/$d/$id") }, onPlaces = { nav.navigate("places") }, onGroup = { nav.navigate("data/group/$it") }) }
                         composable("places") { app.lifedata.ui.screens.PlacesScreen(vm, onPlace = { nav.navigate("place/$it") }, onDay = { d ->
                             vm.day.value = d
                             nav.navigate("timeline") { popUpTo("today"); launchSingleTop = true }
@@ -206,7 +207,17 @@ class MainActivity : FragmentActivity() {
                             app.lifedata.ui.screens.RouteScreen(vm, e.arguments!!.getLong("from"), e.arguments!!.getLong("to"),
                                 onTrip = { s, t -> nav.navigate("trip/$s/$t") }, onJourney = { nav.navigate("journey/$it") }, onBack = { nav.popBackStack() })
                         }
-                        composable("data") { DataScreen(vm, onSetup = { nav.navigate("setup") }, onHealth = { nav.navigate("data/health") }) }
+                        composable("data") { DataScreen(vm, onSetup = { nav.navigate("setup") }, onHealth = { nav.navigate("data/health") }, onGroups = { nav.navigate("data/groups") }, onFeed = { nav.navigate("data/feed") }) }
+                        composable("data/groups") { app.lifedata.ui.screens.GroupsScreen(vm, onGroup = { nav.navigate("data/group/$it") }, onBack = { nav.popBackStack() }) }
+                        composable("data/group/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                            val id = e.arguments!!.getLong("id")
+                            app.lifedata.ui.screens.GroupScreen(vm, id, onGroup = { nav.navigate("data/group/$it") }, onPlace = { nav.navigate("place/$it") },
+                                onAddPlaces = { nav.navigate("data/group/$id/add") }, onBack = { nav.popBackStack() })
+                        }
+                        composable("data/group/{id}/add", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                            app.lifedata.ui.screens.AddPlacesScreen(vm, e.arguments!!.getLong("id"), onDone = { nav.popBackStack() })
+                        }
+                        composable("data/feed") { app.lifedata.ui.screens.FeedScreen(vm, onBack = { nav.popBackStack() }) }
                         composable("data/health") {
                             app.lifedata.ui.screens.HealthScreen(vm, onDay = { d ->
                                 vm.day.value = d
@@ -226,6 +237,7 @@ class MainActivity : FragmentActivity() {
                                 vm, a.getString("period")!!, a.getLong("day"), a.getLong("cat"),
                                 onGroup = { p, d, id -> nav.navigate("drill/$p/$d/$id") },
                                 onPlace = { nav.navigate("place/$it") },
+                                onEdit = { nav.navigate("data/group/${a.getLong("cat")}") },
                                 onBack = { nav.popBackStack() },
                             )
                         }
@@ -250,7 +262,7 @@ class MainActivity : FragmentActivity() {
                         vm.asked.value = null
                         if (nav.currentDestination?.route == "setup") return@LaunchedEffect
                         vm.day.value = java.time.LocalDate.now()
-                        nav.navigate(if (a.screen in setOf("trends", "timeline")) a.screen else "today") { popUpTo("today"); launchSingleTop = true }
+                        nav.navigate(if (a.screen in setOf("trends", "timeline", "data")) a.screen else "today") { popUpTo("today"); launchSingleTop = true }
                         vm.visitAction.value = a.visitAction
                     }
                 }

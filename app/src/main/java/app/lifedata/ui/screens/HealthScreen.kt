@@ -92,6 +92,7 @@ fun HealthScreen(vm: MainViewModel, onDay: (LocalDate) -> Unit, onBack: () -> Un
     val recorder = remember(changes, returns, latest?.timeMs) { recorderChecks(context, ask) { changes++ } }
     val copies = remember(changes, returns) { copyChecks(context, vm, onBack) }
     val toFix = (recorder + copies).count { it.ok == false }
+    val paused by app.lifedata.tracking.Pausing.untilMs.collectAsState()
     val on = remember(changes, returns) { TrackingPrefs(context).enabled }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -99,12 +100,12 @@ fun HealthScreen(vm: MainViewModel, onDay: (LocalDate) -> Unit, onBack: () -> Un
         Text("Recording health", Modifier.padding(bottom = 12.dp), color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Card {
             CheckRow(Check(
-                (if (!on) "Recording is off" else if (!TrackingService.running) "Recording has stopped" else "Recording") + when (toFix) {
-                    0 -> if (on) ", all good" else ""
+                (if (!on) "Recording is off" else if (paused > 0) "Paused until " + Fmt.until(paused, vm.zone) else if (!TrackingService.running) "Recording has stopped" else "Recording") + when (toFix) {
+                    0 -> if (on && paused == 0L) ", all good" else ""
                     1 -> ", one thing to fix"
                     else -> ", $toFix things to fix"
                 },
-                latest?.let { "Last fix " + Fmt.ago(it.timeMs, vm.zone) } ?: "No location yet", on && toFix == 0,
+                latest?.let { "Last fix " + Fmt.ago(it.timeMs, vm.zone) } ?: "No location yet", if (paused > 0 && toFix == 0) null else on && toFix == 0,
             ), big = true)
         }
         health?.let { MissedCard(it, onDay) }

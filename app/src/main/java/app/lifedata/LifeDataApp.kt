@@ -30,6 +30,7 @@ class LifeDataApp : Application() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_ALERTS, "Recording has stopped", NotificationManager.IMPORTANCE_DEFAULT)
         )
+        app.lifedata.tracking.Pausing.load(this)
         app.lifedata.summary.SummaryWorker.schedule(this)
         app.lifedata.tracking.RecorderCheck.schedule(this)
         if (app.lifedata.sync.DropboxSync(this).isConnected) app.lifedata.sync.MileageLogWorker.schedule(this)

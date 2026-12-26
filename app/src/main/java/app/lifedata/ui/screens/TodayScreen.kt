@@ -50,6 +50,7 @@ fun TodayScreen(vm: MainViewModel, onCategory: (Long) -> Unit, onPlace: (Long) -
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         app.lifedata.ui.DayHeader(null, day, LocalDate.now(vm.zone)) { vm.day.value = it }
+        if (isToday) app.lifedata.ui.PausedBanner(vm)
         DaySummary(vm, day)
 
         val current = visits.lastOrNull()?.takeIf { isToday && now - it.endMs < 30 * 60_000L }

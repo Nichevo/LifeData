@@ -27,6 +27,10 @@ data class CategoryEntity(
     val name: String,
     val parentId: Long?,
     val colorArgb: Long,
+    /** What it was called when places were first filed in it by themselves, so they still are after you rename it. */
+    val autoName: String? = null,
+    /** You deleted it. The row stays, or the next new place of its kind would bring it back. */
+    val gone: Boolean = false,
 )
 
 @Entity(tableName = "places", indices = [Index("googlePlaceId")])
@@ -106,7 +110,15 @@ data class RemovedEntity(
 
 /** Time the recorder wasn't running, so what happened then isn't guessed at. */
 @Entity(tableName = "outages", indices = [Index("startMs")])
-data class OutageEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val startMs: Long, val endMs: Long)
+data class OutageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0, val startMs: Long, val endMs: Long,
+    /** You paused recording, so it wasn't missed. Saved as the pause begins, with the end you picked. */
+    val paused: Boolean = false,
+)
+
+/** You said you always travel this way between two places, in either direction. */
+@Entity(tableName = "route_rules")
+data class RouteRuleEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val placeA: Long, val placeB: Long, val mode: String)
 
 /** GPS was on. Kept for a few weeks, to show how hard recording is on the battery. */
 @Entity(tableName = "gps_on", indices = [Index("startMs")])
