@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lifedata.core.DayFeed
@@ -102,7 +103,7 @@ fun FeedScreen(vm: MainViewModel, onBack: () -> Unit) {
                     }
                     Text("/feed/$yesterday.json", Modifier.padding(top = 4.dp), color = Quiet, fontSize = 12.5.sp)
                     SelectionContainer {
-                        Text(example ?: "", Modifier.fillMaxWidth().padding(top = 4.dp).background(Color(0xFFF1F1EC), RoundedCornerShape(10.dp)).padding(10.dp), color = Ink, fontSize = 11.5.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace)
+                        Text(example?.trimEnd() ?: "", maxLines = 14, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).background(Color(0xFFF1F1EC), RoundedCornerShape(10.dp)).padding(10.dp), color = Ink, fontSize = 11.5.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace)
                     }
                     Text("Times are the clocks where you were. The last seven days are sent again if you correct them. Private places aren't named, and their time is counted as ${DayFeed.PRIVATE}.",
                         Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp)

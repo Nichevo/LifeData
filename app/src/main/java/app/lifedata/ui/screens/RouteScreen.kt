@@ -146,14 +146,14 @@ private fun RuleCard(vm: MainViewModel, fromId: Long, toId: Long, rule: TravelMo
     var picking by remember { mutableStateOf(false) }
     Card(Modifier.padding(top = 12.dp)) {
         Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(rule?.let { "Always ${modeName(it)}, both ways" } ?: "Judged each time", Modifier.weight(1f), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                if (rule != null) TextButton(onClick = { vm.io { vm.repo.setRouteRule(fromId, toId, null) } }) { Text("Judge each time") }
-                else if (usual != TravelMode.UNKNOWN) TextButton(onClick = { vm.io { vm.repo.setRouteRule(fromId, toId, usual) } }) { Text("Always ${modeName(usual)}") }
-                TextButton(onClick = { picking = true }) { Text("Other…") }
-            }
+            Text(rule?.let { "Always ${modeName(it)}, both ways" } ?: "Judged each time", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(if (rule == null) "LifeData works out how you travelled for each trip." else "For new trips. One that's clearly different, such as 60 km/h on a bike route, is still judged on its own.",
                 Modifier.padding(end = 8.dp), color = Quiet, fontSize = 12.5.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (rule != null) OutlinedButton(onClick = { vm.io { vm.repo.setRouteRule(fromId, toId, null) } }) { Text("Judge each time") }
+                else if (usual != TravelMode.UNKNOWN) OutlinedButton(onClick = { vm.io { vm.repo.setRouteRule(fromId, toId, usual) } }) { Text("Always ${modeName(usual)}") }
+                TextButton(onClick = { picking = true }) { Text("Another type…") }
+            }
         }
     }
     if (picking) ModePicker(rule ?: usual, onPick = { m -> vm.io { vm.repo.setRouteRule(fromId, toId, m) }; picking = false }, onDismiss = { picking = false })

@@ -15,6 +15,10 @@ import kotlin.math.roundToLong
 object DayFeed {
     enum class Part { MINUTES, VISITS, TRIPS }
 
+    /** The whole file for [date], as text. */
+    fun file(date: LocalDate, days: LocalDays, minutes: Map<String, Long>, visits: List<Visit>, trips: List<Trip>, parts: Set<Part>): String =
+        text(build(date, days, minutes, visits, trips, parts))
+
     /** A visit, with its group's full path. One at a private place has neither name nor group. */
     data class Visit(val span: Span, val place: String?, val group: String?)
     data class Trip(val span: Span, val mode: TravelMode, val distanceM: Double)
@@ -26,7 +30,7 @@ object DayFeed {
      * [minutes] is time by top-level group, in milliseconds. Visits and trips that run past midnight
      * are cut there, so every file is about its own day, and clock times are the ones where you were.
      */
-    fun build(date: LocalDate, days: LocalDays, minutes: Map<String, Long>, visits: List<Visit>, trips: List<Trip>, parts: Set<Part>): JsonObject {
+    internal fun build(date: LocalDate, days: LocalDays, minutes: Map<String, Long>, visits: List<Visit>, trips: List<Trip>, parts: Set<Part>): JsonObject {
         val day = Span(days.startOf(date), days.startOf(date.plusDays(1)))
         fun clock(ms: Long) = if (ms >= day.endMs) "24:00" else days.at(maxOf(ms, day.startMs)).let { "%02d:%02d".format(it.hour, it.minute) }
         fun JsonObjectBuilder.times(s: Span) { put("from", clock(s.startMs)); put("to", clock(s.endMs)) }
@@ -49,7 +53,7 @@ object DayFeed {
     }
 
     /** Laid out for reading: each visit and trip on a line of its own. */
-    fun text(o: JsonObject): String = o.entries.joinToString(",\n", "{\n", "\n}\n") { (k, v) ->
+    internal fun text(o: JsonObject): String = o.entries.joinToString(",\n", "{\n", "\n}\n") { (k, v) ->
         "  \"$k\": " + if (v is kotlinx.serialization.json.JsonArray && v.isNotEmpty()) v.joinToString(",\n", "[\n", "\n  ]") { "    $it" } else v.toString()
     }
 }

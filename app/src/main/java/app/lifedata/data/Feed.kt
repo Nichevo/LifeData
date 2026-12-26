@@ -19,7 +19,7 @@ suspend fun Repository.dayFeed(date: LocalDate, days: LocalDays, parts: Set<DayF
     val (hidden, open) = TimeSpent.entries(visits, trips, places).partition { it.placeId?.let { p -> byId[p]?.isPrivate } == true }
     val minutes = Rollups(tree, days).totals(open, date, Period.DAY).filter { it.ms > 0 }.associate { it.category.name to it.ms } +
         hidden.sumOf { minOf(it.endMs, to) - maxOf(it.startMs, from) }.let { if (it > 0) mapOf(DayFeed.PRIVATE to it) else emptyMap() }
-    return DayFeed.text(DayFeed.build(
+    return DayFeed.file(
         date, days, minutes,
         visits.map { v ->
             val p = byId[v.placeId]?.takeUnless { it.isPrivate }
@@ -27,5 +27,5 @@ suspend fun Repository.dayFeed(date: LocalDate, days: LocalDays, parts: Set<DayF
         },
         trips.map { t -> DayFeed.Trip(t.span, TravelMode.entries.firstOrNull { it.name == t.mode } ?: TravelMode.UNKNOWN, t.distanceM) },
         parts,
-    ))
+    )
 }

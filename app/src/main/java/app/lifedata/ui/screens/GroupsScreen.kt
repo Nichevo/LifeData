@@ -224,55 +224,63 @@ fun GroupScreen(vm: MainViewModel, id: Long, onGroup: (Long) -> Unit, onPlace: (
         TextButton(onClick = onBack, modifier = Modifier.padding(top = 8.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null); Text(" Back") }
         Text(node.name, color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text(tree.path(id).joinToString(" › ") { it.name } + ". ${count(mine.size, "place")}, ${Fmt.duration(thisYear)} this year.", Modifier.padding(bottom = 8.dp), color = Quiet, fontSize = 13.sp)
-        OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth(), trailingIcon = {
-            if (name.isNotBlank() && name.trim() != node.name) TextButton(onClick = { vm.io { vm.repo.renameGroup(id, name) } }) { Text("Save") }
-        })
-        SectionLabel("Colour")
-        Card {
-            FlowRow(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                COLOURS.forEach { (argb, called) ->
-                    val on = argb == node.colorArgb
-                    Box(Modifier.size(48.dp).selectable(on, role = Role.RadioButton) { vm.io { vm.repo.recolourGroup(id, argb) } }.semantics { contentDescription = called }, contentAlignment = Alignment.Center) {
-                        Box(Modifier.size(40.dp).let { if (on) it.border(2.5.dp, Ink, CircleShape) else it }, contentAlignment = Alignment.Center) { Box(Modifier.size(32.dp).background(Fmt.color(argb), CircleShape)) }
-                    }
-                }
-            }
-        }
-        if (!needed) {
-            SectionLabel("Sits under")
+        @Composable
+        fun About() {
+            OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth(), trailingIcon = {
+                if (name.isNotBlank() && name.trim() != node.name) TextButton(onClick = { vm.io { vm.repo.renameGroup(id, name) } }) { Text("Save") }
+            })
+            SectionLabel("Colour")
             Card {
-                val parent = node.parentId?.let { tree.byId[it] }
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    parent?.let { Dot(Fmt.color(it.colorArgb)) }
-                    Column(Modifier.weight(1f)) {
-                        Text(parent?.name ?: "Nothing", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(if (parent == null) "It has its own line on Today, Trends and the weekly summary" else "Its time counts towards ${tree.rootOf(id)?.name} in your weekly totals", color = Quiet, fontSize = 12.5.sp)
+                FlowRow(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    COLOURS.forEach { (argb, called) ->
+                        val on = argb == node.colorArgb
+                        Box(Modifier.size(48.dp).selectable(on, role = Role.RadioButton) { vm.io { vm.repo.recolourGroup(id, argb) } }.semantics { contentDescription = called }, contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(40.dp).let { if (on) it.border(2.5.dp, Ink, CircleShape) else it }, contentAlignment = Alignment.Center) { Box(Modifier.size(32.dp).background(Fmt.color(argb), CircleShape)) }
+                        }
                     }
-                    TextButton(onClick = { movingGroup = true }) { Text("Move") }
                 }
             }
-        }
-        SectionLabel("Groups inside it")
-        Card {
-            inside.forEach { TotalRow(Fmt.color(it.colorArgb), it.name, "›", onClick = { onGroup(it.id) }) }
-            TextButton(onClick = { adding = true }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("+ New group in ${node.name}") }
-        }
-        SectionLabel("Places in this group")
-        if (id == CategoryTree.OTHER_ID && mine.isNotEmpty()) Text("Tap Move to file one somewhere else. All its visits go with it.", Modifier.padding(bottom = 6.dp), color = Quiet, fontSize = 12.5.sp)
-        Card {
-            if (mine.isEmpty()) Text("None yet.", Modifier.padding(14.dp), color = Quiet, fontSize = 14.sp)
-            (if (all) mine else mine.take(FIRST)).forEach { b ->
-                Row(Modifier.fillMaxWidth().clickable { onPlace(b.place.id) }.heightIn(min = 56.dp).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(b.place.name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(count(b.visits, "visit"), color = Quiet, fontSize = 12.5.sp)
+            if (!needed) {
+                SectionLabel("Sits under")
+                Card {
+                    val parent = node.parentId?.let { tree.byId[it] }
+                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        parent?.let { Dot(Fmt.color(it.colorArgb)) }
+                        Column(Modifier.weight(1f)) {
+                            Text(parent?.name ?: "Nothing", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (parent == null) "It has its own line on Today, Trends and the weekly summary" else "Its time counts towards ${tree.rootOf(id)?.name} in your weekly totals", color = Quiet, fontSize = 12.5.sp)
+                        }
+                        TextButton(onClick = { movingGroup = true }) { Text("Move") }
                     }
-                    Text(Fmt.duration(b.ms), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    TextButton(onClick = { moving = b.place }) { Text("Move") }
                 }
             }
-            if (!all && mine.size > FIRST) TextButton(onClick = { all = true }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("${mine.size - FIRST} more") }
+            SectionLabel("Groups inside it")
+            Card {
+                inside.forEach { TotalRow(Fmt.color(it.colorArgb), it.name, "›", onClick = { onGroup(it.id) }) }
+                TextButton(onClick = { adding = true }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("+ New group in ${node.name}") }
+            }
         }
+        @Composable
+        fun Places() {
+            SectionLabel("Places in this group")
+            if (id == CategoryTree.OTHER_ID && mine.isNotEmpty()) Text("Tap Move to file one somewhere else. All its visits go with it.", Modifier.padding(bottom = 6.dp), color = Quiet, fontSize = 12.5.sp)
+            Card {
+                if (mine.isEmpty()) Text("None yet.", Modifier.padding(14.dp), color = Quiet, fontSize = 14.sp)
+                (if (all) mine else mine.take(FIRST)).forEach { b ->
+                    Row(Modifier.fillMaxWidth().clickable { onPlace(b.place.id) }.heightIn(min = 56.dp).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(b.place.name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(count(b.visits, "visit"), color = Quiet, fontSize = 12.5.sp)
+                        }
+                        Text(Fmt.duration(b.ms), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        TextButton(onClick = { moving = b.place }) { Text("Move") }
+                    }
+                }
+                if (!all && mine.size > FIRST) TextButton(onClick = { all = true }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("${mine.size - FIRST} more") }
+            }
+        }
+        // Sorting out what has no group is what you came to this one for.
+        if (id == CategoryTree.OTHER_ID) { Places(); About() } else { About(); Places() }
         if (id != CategoryTree.OTHER_ID) {
             Button(onClick = onAddPlaces, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("+ Add places to ${node.name}") }
             Text("Pick from everywhere you've been. Past and future visits both count.", Modifier.padding(top = 4.dp), color = Quiet, fontSize = 12.sp)
