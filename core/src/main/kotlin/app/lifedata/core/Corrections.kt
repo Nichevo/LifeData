@@ -30,6 +30,17 @@ object Spans {
         return out.filter { it.ms >= minMs }
     }
 
+    /** The parts of [spans], which are in time order and don't overlap, that are inside [span]. */
+    fun within(spans: List<Span>, span: Span): List<Span> {
+        var i = spans.binarySearch { if (it.endMs <= span.startMs) -1 else 1 }.let { -it - 1 }
+        val out = ArrayList<Span>()
+        while (i < spans.size && spans[i].startMs < span.endMs) { out += Span(maxOf(spans[i].startMs, span.startMs), minOf(spans[i].endMs, span.endMs)); i++ }
+        return out.filter { it.ms > 0 }
+    }
+
+    /** What [a] and [b] both cover, when each is in time order and doesn't overlap itself. */
+    fun intersect(a: List<Span>, b: List<Span>): List<Span> = a.flatMap { within(b, it) }
+
     /** Overlapping and touching spans joined up, in time order. */
     fun union(spans: List<Span>): List<Span> {
         val out = ArrayList<Span>()

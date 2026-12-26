@@ -21,16 +21,22 @@ class MonthRecapTest {
     )
 
     @Test fun `the month's places, new ones and changes`() {
-        val r = MonthRecap.of(nov, entries, emptyList(), rollups, now)!!
+        // At home whenever it wasn't one of those, so that there's something to compare each hour with.
+        val whole = Span(at(10, 1, 0), now)
+        val r = MonthRecap.of(nov, entries + Spans.subtract(whole, entries.map { Span(it.startMs, it.endMs) }).map { TimeEntry(it.startMs, it.endMs, 1, 1) }, emptyList(), rollups, now)!!
         assertEquals(4, r.places); assertEquals(listOf(4L, 3L), r.newPlaces)
-        assertEquals(RecapPlace(1, 36 * 3_600_000L, 1, 2), r.top.first())
-        assertEquals(listOf("Social" to 8, "Shopping" to 4), r.changes.map { it.category.name to (it.deltaMs / 3_600_000).toInt() }.filter { it.second > 0 })
+        assertEquals(1L, r.top.first().placeId)
+        assertEquals(listOf("Social" to 8, "Shopping" to 4), r.changes.map { it.category.name to (it.deltaMs!! / 3_600_000).toInt() }.filter { it.second > 0 })
     }
 
     @Test fun `travel, and the longest trip`() {
         val trips = listOf(TripInfo(at(11, 1, 9), at(11, 1, 10), 5000.0, TravelMode.WALKING), TripInfo(at(11, 14, 9), at(11, 14, 12), 212_000.0, TravelMode.DRIVING), TripInfo(at(12, 1, 9), at(12, 1, 12), 900_000.0, TravelMode.FLYING))
         val r = MonthRecap.of(nov, entries, trips, rollups, now)!!
         assertEquals(217_000.0, r.travelledM); assertEquals(5000.0, r.footM); assertEquals(trips[1], r.longest)
+    }
+
+    @Test fun `days are counted for a place you stayed at overnight`() {
+        assertEquals(RecapPlace(1, 36 * 3_600_000L, 1, 2), MonthRecap.of(nov, entries, emptyList(), rollups, now)!!.top.first())
     }
 
     @Test fun `nothing to compare with before recording began`() {

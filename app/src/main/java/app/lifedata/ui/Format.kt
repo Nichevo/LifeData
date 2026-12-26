@@ -20,7 +20,9 @@ object Fmt {
         }
     }
 
-    fun delta(ms: Long): String = when {
+    /** Null is no change to speak of, because there's nothing to compare. */
+    fun delta(ms: Long?): String = when {
+        ms == null -> "–"
         abs(ms) < 60_000 -> "same"
         ms > 0 -> "▲ " + duration(ms)
         else -> "▼ " + duration(ms)

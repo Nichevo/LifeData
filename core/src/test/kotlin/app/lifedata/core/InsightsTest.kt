@@ -50,9 +50,10 @@ class InsightsTest {
             TripInfo(at(mon, 7), at(mon, 8), 4_000.0, TravelMode.WALKING),
             TripInfo(at(mon.minusDays(3), 7), at(mon.minusDays(3), 8), 6_000.0, TravelMode.WALKING),
         )
-        val walk = TravelStats.byMode(trips, cur, prev).single()
+        val walk = TravelStats.byMode(trips, cur, prev, Matched(listOf(Span(cur.first, cur.second)), listOf(Span(prev.first, prev.second)), 0, 0)).single()
         assertEquals(4_000.0, walk.distanceM, 1e-6)
         assertEquals(6_000.0, walk.previousDistanceM, 1e-6)
         assertEquals(1, walk.trips)
+        assertEquals(-2_000.0, walk.deltaM!!, 1e-6)
     }
 }
