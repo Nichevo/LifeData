@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lifedata.core.Period
+import app.lifedata.data.addGroup
 import app.lifedata.ui.Accent
 import app.lifedata.ui.Card
 import app.lifedata.ui.Fmt
@@ -49,7 +50,7 @@ import java.time.LocalDate
 @Composable
 fun DrillScreen(
     vm: MainViewModel, periodName: String, epochDay: Long, categoryId: Long,
-    onGroup: (String, Long, Long) -> Unit, onPlace: (Long) -> Unit, onBack: () -> Unit,
+    onGroup: (String, Long, Long) -> Unit, onPlace: (Long) -> Unit, onEdit: () -> Unit, onBack: () -> Unit,
 ) {
     val entries by vm.entries.collectAsState()
     val rollups by vm.rollups.collectAsState()
@@ -124,6 +125,7 @@ fun DrillScreen(
         OutlinedButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
             Text("+ New group in ${node.name}", color = Accent)
         }
+        TextButton(onClick = onEdit, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) { Text("Change ${node.name}: its name, colour or places") }
     }
 
     if (adding) {

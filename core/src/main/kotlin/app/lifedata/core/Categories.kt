@@ -43,6 +43,7 @@ class CategoryTree(nodes: Collection<CategoryNode>) {
             CategoryNode(8, "Supermarkets", 5, 0xFF2A8BB5),
         )
         const val HOME_ID = 1L
+        const val WORK_ID = 2L
         const val TRAVEL_ID = 6L
         const val OTHER_ID = 7L
     }

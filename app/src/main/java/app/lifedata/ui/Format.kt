@@ -39,6 +39,10 @@ object Fmt {
         } + " at " + clock(ms, zone)
     }
 
+    /** "6:00 pm", with the day added when it isn't today: "6:00 am on Wed 23 Dec". */
+    fun until(ms: Long, zone: ZoneId, now: Long = System.currentTimeMillis()): String = clock(ms, zone) +
+        Instant.ofEpochMilli(ms).atZone(zone).let { at -> if (at.toLocalDate() == Instant.ofEpochMilli(now).atZone(zone).toLocalDate()) "" else DateTimeFormatter.ofPattern(" 'on' EEE d MMM").format(at) }
+
     /** "just now", "2 minutes ago", then as [dayAndClock]. */
     fun ago(ms: Long, zone: ZoneId, now: Long = System.currentTimeMillis()): String = when (val mins = (now - ms) / 60_000) {
         0L -> "just now"

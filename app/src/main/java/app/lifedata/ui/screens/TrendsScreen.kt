@@ -48,7 +48,7 @@ import app.lifedata.ui.names
 import java.time.LocalDate
 
 @Composable
-fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPlaces: () -> Unit) {
+fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPlaces: () -> Unit, onGroup: (Long) -> Unit) {
     val entries by vm.entries.collectAsState()
     val rollups by vm.rollups.collectAsState()
     var period by rememberSaveable { mutableStateOf(Period.WEEK) }
@@ -115,6 +115,7 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
             onClick = { onDrill(period.name, date.toEpochDay(), selectedCat) },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 12.dp),
         ) { Text("Drill into ${selected?.name ?: "category"}: groups, places, visits") }
+        selected?.let { androidx.compose.material3.TextButton(onClick = { onGroup(it.id) }, modifier = Modifier.fillMaxWidth()) { Text("Change ${it.name}: its name, colour or places") } }
 
         TravelCard(vm, period, date)
         GoalsCard(vm)

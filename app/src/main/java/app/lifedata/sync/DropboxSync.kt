@@ -5,10 +5,13 @@ import app.lifedata.BuildConfig
 import app.lifedata.LifeDataApp
 import app.lifedata.core.BackupPlan
 import app.lifedata.core.Exporters
+import app.lifedata.core.LocalDays
 import app.lifedata.data.AppDatabase
 import app.lifedata.data.TimeSpent
 import app.lifedata.data.Upgrades
 import app.lifedata.data.copyTo
+import app.lifedata.data.dayFeed
+import app.lifedata.feed.FeedPrefs
 import com.dropbox.core.DbxRequestConfig
 import com.dropbox.core.android.Auth
 import com.dropbox.core.oauth.DbxCredential
@@ -31,6 +34,7 @@ import java.time.format.DateTimeFormatter
  * Copies your data into the LifeData app folder in Dropbox:
  *   exports/lifedata.csv, exports/lifedata.geojson  - everything, rewritten each sync
  *   gpx/YYYY-MM-DD.gpx                              - one route file per day (last 7 days)
+ *   feed/YYYY-MM-DD.json                            - a file about each finished day, if you've turned that on
  *   backup/lifedata-backup.ldbak                    - encrypted full database (if a passphrase is set)
  *   backup/daily/, backup/monthly/                  - the first backup of each day and month, kept for a week and half a year
  *   backup/older/                                   - backups from another phone or an earlier install, kept as they were
@@ -94,6 +98,7 @@ class DropboxSync(private val context: Context) {
                 upload(c, "/gpx/$d.gpx", Exporters.gpx(pts, "LifeData $d").toByteArray()); gpxDays++
             }
         }
+        if (FeedPrefs(context).daily) feed(c, app, days, today)
         // An empty phone has nothing worth keeping, and must never replace a backup that has.
         val backedUp = prefs.backupPassphrase?.takeIf { rows.isNotEmpty() }?.let { pass ->
             // Put together in files, not in memory: after a few years it wouldn't fit.
@@ -117,6 +122,16 @@ class DropboxSync(private val context: Context) {
         prefs.syncProblem = null
         prefs.synced(today)
         msg
+    }
+
+    /** The last week's finished days, again if you've corrected something since. Today's comes tomorrow. */
+    private suspend fun feed(c: DbxClientV2, app: LifeDataApp, days: LocalDays, today: LocalDate) {
+        val feed = FeedPrefs(context); val sent = feed.uploaded
+        feed.uploaded = (1L..7L).map { today.minusDays(it) }.mapNotNull { d ->
+            val text = app.repo.dayFeed(d, days, feed.parts) ?: return@mapNotNull null
+            if (sent["$d"] != text.hashCode()) upload(c, "/feed/$d.json", text.toByteArray())
+            "$d" to text.hashCode()
+        }.toMap()
     }
 
     /** Moves a backup this phone didn't make out of the way, instead of writing over it. */

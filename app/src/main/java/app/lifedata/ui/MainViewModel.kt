@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.delay
+import app.lifedata.tracking.Pausing
 import app.lifedata.tracking.TrackingPrefs
 import app.lifedata.tracking.TrackingService
 import kotlinx.coroutines.flow.stateIn
@@ -62,7 +63,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Ticks once a minute so the visit you're in right now keeps counting up on screen. */
     private val clock = flow { while (true) { emit(System.currentTimeMillis()); delay(60_000) } }
 
-    private fun stillNow() = TrackingPrefs(app).let { it.enabled && it.mode == TrackingService.MODE_STILL && it.locationOffMs == 0L }
+    private fun stillNow() = TrackingPrefs(app).stillHere
 
     val entries: StateFlow<List<TimeEntry>> = combine(repo.timeEntries, clock) { list, now ->
         val last = list.maxByOrNull { it.endMs }
@@ -131,14 +132,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Off, or on the move with nothing heard for an hour: time since the last visit is then missing, not still under way. */
     private fun recordingStopped(now: Long) = TrackingPrefs(app).let { p ->
-        !p.enabled || p.locationOffMs > 0 || (p.mode == TrackingService.MODE_MOVING && now - (latestPoint.value?.timeMs ?: 0) > 3_600_000L)
+        !p.enabled || p.paused || p.locationOffMs > 0 || (p.mode == TrackingService.MODE_MOVING && now - (latestPoint.value?.timeMs ?: 0) > 3_600_000L)
     }
 
     /** Time on the day shown that nothing was recorded for. */
     @OptIn(ExperimentalCoroutinesApi::class)
     val dayGaps: StateFlow<List<Gap>> = shown.flatMapLatest { (from, to) ->
         combine(app.db.visits().between(from, to), app.db.trips().between(from, to), app.db.visits().lastEnd(), clock) { _, _, _, now -> now }
-            .mapLatest { repo.gaps(from, to, recordingStopped(it), it) }
+            .combine(Pausing.untilMs) { now, _ -> now }.mapLatest { repo.gaps(from, to, recordingStopped(it), it) }
     }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val journeyMarks = app.db.journeyMarks().all().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -161,6 +162,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Every journey, for regular routes and the commute. */
     val journeys: StateFlow<List<Journey>?> = combine(app.db.visits().all(), app.db.trips().all(), repo.places, journeyMarks) { v, t, p, m -> Derived.journeys(v, t, p, m) }
         .distinctUntilChanged().flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Routes you've said you always travel the same way. */
+    val routeRules = app.db.routeRules().all().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Whether you split two trips apart that end and begin around [between]. */
     fun splitAt(between: Span): Flow<Boolean> = journeyMarks.map { m -> m.any { !it.together && Journeys.about(Span(it.startMs, it.endMs), between) } }

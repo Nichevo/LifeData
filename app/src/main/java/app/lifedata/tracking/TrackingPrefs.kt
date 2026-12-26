@@ -38,6 +38,21 @@ class TrackingPrefs(context: Context) {
         get() = p.getLong("gpsOn", 0)
         set(v) = p.edit().putLong("gpsOn", v).apply()
 
+    /** When the pause you asked for ends, or 0. See [Pausing]. */
+    var pausedUntilMs: Long
+        get() = p.getLong("pausedUntil", 0)
+        set(v) = p.edit().putLong("pausedUntil", v).apply()
+
+    val paused: Boolean get() = pausedUntilMs > System.currentTimeMillis()
+
+    /** When recording last began again after a pause: until a fix arrives, nothing before then means it has stopped. */
+    var resumedMs: Long
+        get() = p.getLong("resumed", 0)
+        set(v) = p.edit().putLong("resumed", v).apply()
+
+    /** Whether you're known to be staying put just now, so the visit you're in can be drawn up to this moment. */
+    val stillHere: Boolean get() = enabled && !paused && mode == TrackingService.MODE_STILL && locationOffMs == 0L
+
     var lastProcessedMs: Long
         get() = p.getLong("lastProcessed", 0)
         set(v) = p.edit().putLong("lastProcessed", v).apply()

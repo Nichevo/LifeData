@@ -35,9 +35,11 @@ class RecorderCheck(context: Context, params: WorkerParameters) : CoroutineWorke
         val ctx = applicationContext
         val prefs = TrackingPrefs(ctx)
         if (!prefs.enabled) return Result.success()
-        if (!TrackingService.running && TrackingService.start(ctx)) delay(5_000)
+        // Also when a pause should be over by now: starting it ends the pause.
+        if ((!TrackingService.running || prefs.pausedUntilMs > 0 && !prefs.paused) && TrackingService.start(ctx)) delay(5_000)
+        if (prefs.paused) return Result.success()
         val last = (ctx as LifeDataApp).db.points().latest().first()?.timeMs ?: return Result.success()
-        val quiet = System.currentTimeMillis() - last
+        val quiet = System.currentTimeMillis() - maxOf(last, prefs.resumedMs)
         val stopped = !TrackingService.running && quiet > STOPPED_MS
         // Switched off in the phone's own settings: the recorder is running, but nothing can arrive.
         val locationOff = !TrackingService.locationOn(ctx) && quiet > LOCATION_OFF_MS

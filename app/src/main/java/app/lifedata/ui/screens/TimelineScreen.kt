@@ -100,6 +100,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
 
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         app.lifedata.ui.DayHeader("Timeline", day, java.time.LocalDate.now(vm.zone)) { vm.day.value = it }
+        if (day == java.time.LocalDate.now(vm.zone)) app.lifedata.ui.PausedBanner(vm)
         val pins = visits.filter { it.id !in waits }.mapNotNull { v ->
             places.firstOrNull { it.id == v.placeId }?.let { p -> MapPin(p.lat, p.lon, tree.byId[vm.categoryOf(v)]?.colorArgb ?: 0xFF9AA0A6) }
         }

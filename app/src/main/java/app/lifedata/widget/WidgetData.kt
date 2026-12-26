@@ -118,7 +118,7 @@ data class WidgetSnapshot(
             val entries = TimeSpent.entries(visits, tripRows, places.values.toList())
             val trips = TimeSpent.trips(tripRows)
             val prefs = TrackingPrefs(context)
-            val still = prefs.enabled && prefs.mode == TrackingService.MODE_STILL && prefs.locationOffMs == 0L
+            val still = prefs.stillHere
 
             // Where you are now: the latest visit, if nothing has happened since.
             val lastVisit = visits.maxByOrNull { it.endMs }

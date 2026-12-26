@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lifedata.core.Exporters
+import app.lifedata.tracking.Pausing
 import app.lifedata.tracking.TrackingPrefs
 import app.lifedata.tracking.TrackingService
 import app.lifedata.ui.Card
@@ -45,10 +46,12 @@ import java.io.IOException
 import java.io.OutputStream
 
 @Composable
-fun DataScreen(vm: MainViewModel, onSetup: () -> Unit, onHealth: () -> Unit) {
+fun DataScreen(vm: MainViewModel, onSetup: () -> Unit, onHealth: () -> Unit, onGroups: () -> Unit, onFeed: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { TrackingPrefs(context) }
     var recording by remember { mutableStateOf(prefs.enabled) }
+    val pausedUntil by Pausing.untilMs.collectAsState()
+    var pausing by remember { mutableStateOf(false) }
     val latest by vm.latestPoint.collectAsState()
     val pointsToday by vm.pointsToday.collectAsState()
     val importStatus by vm.importStatus.collectAsState()
@@ -90,17 +93,30 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit, onHealth: () -> Unit) {
                 Column(Modifier.weight(1f).clickable(onClick = onHealth).padding(vertical = 8.dp)) {
                     Text("Recording  ›", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Text(
-                        if (recording) "Mode: ${prefs.mode.lowercase()}, $pointsToday points today" + (latest?.let { ", last fix " + Fmt.dayAndClock(it.timeMs, vm.zone) } ?: "")
+                        if (recording && pausedUntil > 0) "Paused until " + Fmt.until(pausedUntil, vm.zone)
+                        else if (recording) "Mode: ${prefs.mode.lowercase()}, $pointsToday points today" + (latest?.let { ", last fix " + Fmt.dayAndClock(it.timeMs, vm.zone) } ?: "")
                         else "Off", color = Quiet, fontSize = 12.5.sp,
                     )
                 }
                 Switch(recording, {
-                    if (!it) { TrackingService.stop(context); recording = false }
+                    if (!it) { TrackingService.stop(context); app.lifedata.tracking.PauseTile.refresh(context); recording = false }
                     else if (TrackingService.start(context)) recording = true
                     else onSetup() // location isn't allowed yet
                 })
             }
+            if (recording) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { pausing = true }, modifier = Modifier.weight(1f)) { Text(if (pausedUntil > 0) "Change pause…" else "Pause…") }
+                if (pausedUntil > 0) OutlinedButton(onClick = { Pausing.resume(context.applicationContext) }, modifier = Modifier.weight(1f)) { Text("Resume") }
+                else if (android.os.Build.VERSION.SDK_INT >= 33) OutlinedButton(onClick = { app.lifedata.ui.addPauseTile(context) }, modifier = Modifier.weight(1f)) { Text("Add pause button") }
+            }
             OutlinedButton(onClick = onSetup, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) { Text("Setup guide: permissions and battery") }
+        }
+        if (pausing) app.lifedata.ui.PauseDialog { pausing = false }
+
+        SectionLabel("Make it yours")
+        Card {
+            LinkRow("Your groups", "Rename, recolour, add or delete them, and file places", onGroups)
+            LinkRow("Feed your own apps", "A file each day, or a signal when you arrive or leave", onFeed)
         }
 
         SectionLabel("Master copy")
@@ -133,6 +149,17 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit, onHealth: () -> Unit) {
         DataControls(vm)
         androidx.compose.foundation.layout.Spacer(Modifier.padding(bottom = 24.dp))
     }
+}
+
+@Composable
+private fun LinkRow(title: String, detail: String, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f)) {
+        Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(detail, color = Quiet, fontSize = 12.5.sp)
+    }
+    Text("›", color = Quiet, fontSize = 18.sp)
 }
 
 /** Opens a file you picked for writing, emptying it first: without that, a shorter export would leave the end of a longer one behind. */

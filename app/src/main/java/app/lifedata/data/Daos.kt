@@ -32,12 +32,15 @@ interface PointDao {
 
 @Dao
 interface CategoryDao {
-    @Query("SELECT * FROM categories ORDER BY id") fun all(): Flow<List<CategoryEntity>>
-    @Query("SELECT * FROM categories ORDER BY id") suspend fun allNow(): List<CategoryEntity>
+    @Query("SELECT * FROM categories WHERE gone = 0 ORDER BY id") fun all(): Flow<List<CategoryEntity>>
+    @Query("SELECT * FROM categories WHERE gone = 0 ORDER BY id") suspend fun allNow(): List<CategoryEntity>
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertAll(c: List<CategoryEntity>)
     @Insert suspend fun insert(c: CategoryEntity): Long
+    @Update suspend fun update(c: CategoryEntity)
+    @Query("SELECT * FROM categories WHERE id = :id AND gone = 0") suspend fun byIdNow(id: Long): CategoryEntity?
     @Query("SELECT COUNT(*) FROM categories") suspend fun count(): Int
-    @Query("SELECT * FROM categories WHERE name = :name AND ((:parentId IS NULL AND parentId IS NULL) OR parentId = :parentId) LIMIT 1")
+    /** By the name it has, or had before you renamed or moved it. One you deleted is only found if nothing else is. */
+    @Query("SELECT * FROM categories WHERE autoName = :name OR (name = :name AND parentId IS :parentId) ORDER BY gone, parentId IS :parentId DESC, id LIMIT 1")
     suspend fun find(name: String, parentId: Long?): CategoryEntity?
 }
 
@@ -54,6 +57,7 @@ interface PlaceDao {
     @Insert suspend fun insert(p: PlaceEntity): Long
     @Update suspend fun update(p: PlaceEntity)
     @Query("DELETE FROM places WHERE id = :id") suspend fun delete(id: Long)
+    @Query("UPDATE places SET categoryId = :into WHERE categoryId = :from") suspend fun moveCategory(from: Long, into: Long)
 }
 
 @Dao
@@ -73,6 +77,7 @@ interface VisitDao {
     @Insert suspend fun insertAll(v: List<VisitEntity>)
     @Update suspend fun update(v: VisitEntity)
     @Query("DELETE FROM visits WHERE id = :id") suspend fun delete(id: Long)
+    @Query("UPDATE visits SET categoryOverrideId = :into WHERE categoryOverrideId = :from") suspend fun moveCategory(from: Long, into: Long)
     @Query("UPDATE visits SET placeId = :into WHERE placeId = :from") suspend fun movePlace(from: Long, into: Long)
 }
 
@@ -109,6 +114,17 @@ interface RemovedDao {
 interface OutageDao {
     @Insert suspend fun insert(o: OutageEntity)
     @Query("SELECT * FROM outages WHERE endMs > :from AND startMs < :to ORDER BY startMs") suspend fun between(from: Long, to: Long): List<OutageEntity>
+    /** The pause you're in, or are about to be past the end of. */
+    @Query("SELECT * FROM outages WHERE paused = 1 AND endMs >= :at ORDER BY startMs DESC LIMIT 1") suspend fun pauseAt(at: Long): OutageEntity?
+    @Update suspend fun update(o: OutageEntity)
+}
+
+@Dao
+interface RouteRuleDao {
+    @Insert suspend fun insert(r: RouteRuleEntity): Long
+    @Query("SELECT * FROM route_rules ORDER BY id") fun all(): Flow<List<RouteRuleEntity>>
+    @Query("SELECT * FROM route_rules ORDER BY id") suspend fun allNow(): List<RouteRuleEntity>
+    @Query("DELETE FROM route_rules WHERE id = :id") suspend fun delete(id: Long)
 }
 
 @Dao

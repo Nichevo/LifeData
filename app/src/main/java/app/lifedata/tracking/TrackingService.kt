@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -28,6 +29,8 @@ import app.lifedata.core.Geo
 import app.lifedata.data.GpsOnEntity
 import app.lifedata.data.OutageEntity
 import app.lifedata.data.PointEntity
+import app.lifedata.feed.Signals
+import app.lifedata.ui.Fmt
 import app.lifedata.ui.MainActivity
 import com.google.android.gms.location.ActivityRecognition
 import com.google.android.gms.location.ActivityTransition
@@ -44,6 +47,7 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import app.lifedata.core.Area
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.time.ZoneId
 
 /**
  * The battery-friendly recorder.
@@ -71,6 +75,7 @@ class TrackingService : LifecycleService() {
             locs.forEach { recent.addLast(it) }
             while (recent.size > 60) recent.removeFirst()
             if (prefs.mode == MODE_MOVING && looksStopped()) goStill(locs.last())
+            else if (prefs.mode == MODE_MOVING) locs.last().let { app.appScope.launch { Signals.moving(this@TrackingService, it.latitude, it.longitude, it.accuracy) } }
             else if (prefs.mode == MODE_STILL) {
                 // The geofence and motion sensor can both miss you leaving; the check-in fix doesn't.
                 if (hasLeft(locs.last())) goMoving() else refreshStay()
@@ -169,6 +174,7 @@ class TrackingService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         running = true
+        alive = this
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -183,17 +189,83 @@ class TrackingService : LifecycleService() {
             return START_NOT_STICKY
         }
         prefs.enabled = true
+        act(intent)
+        return START_STICKY
+    }
+
+    private fun act(intent: Intent?) {
+        val resumed = when {
+            intent?.action == ACTION_PAUSE -> { pause(intent.getLongExtra(UNTIL, 0)); return }
+            // Woken by something else, or by the alarm for a pause that's since been made longer.
+            intent?.action != ACTION_RESUME && prefs.paused -> { holdPause(); return }
+            else -> resume()
+        }
         started()
         when (intent?.action) {
             ACTION_MOVING -> goMoving()
             ACTION_STILL -> settle()
             else -> {
                 registerActivityTransitions()
-                if (prefs.mode == MODE_STILL) settle() else goMoving()
+                // After a pause you could be anywhere, but you're more likely sitting down than on the move.
+                if (resumed || prefs.mode == MODE_STILL) settle() else goMoving()
             }
         }
-        return START_STICKY
     }
+
+    /** Stops everything until [untilMs], or changes when the pause you're in ends. */
+    private fun pause(untilMs: Long) {
+        val now = System.currentTimeMillis()
+        if (untilMs <= now) return
+        // Just started for this: note what was missed before it, as for any other start.
+        if (prefs.pausedUntilMs == 0L) started()
+        val here = stay?.takeIf { prefs.mode == MODE_STILL }
+        prefs.pausedUntilMs = untilMs
+        if (recording) {
+            // Location was already off: the time before the pause was missed.
+            val off = prefs.locationOffMs
+            if (off > 0) { prefs.locationOffMs = 0; backSince(off) }
+            stopRecording(now)
+        }
+        // If the phone is off when the pause ends, what's missed counts from then.
+        prefs.lastSeenMs = untilMs
+        Pausing.inTurn(app) {
+            // You're still here as the pause begins, so the visit lasts until now.
+            if (here != null) app.db.points().insertAll(listOf(PointEntity(timeMs = now - 1, lat = here.latitude, lon = here.longitude, accuracyM = here.accuracy, speedMps = 0f)))
+            app.db.beginPause(now, untilMs)
+            app.processor.processWindow(prefs.lastProcessedMs.takeIf { it > 0 } ?: (now - 24 * 3_600_000L), now)
+            prefs.lastProcessedMs = now
+            WidgetUpdater.updateAll(this@TrackingService)
+        }
+        holdPause()
+    }
+
+    private fun holdPause() {
+        // Android's own wake-ups can be up to a quarter of an hour late when the phone lies unused.
+        getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, prefs.pausedUntilMs, pauseOver())
+        pauseChanged()
+    }
+
+    /** You asked, or the time is up. [started] and what follows it switch everything on again. False if it wasn't paused. */
+    private fun resume(): Boolean {
+        val until = prefs.pausedUntilMs
+        if (until == 0L) return false
+        val now = System.currentTimeMillis()
+        getSystemService(AlarmManager::class.java).cancel(pauseOver())
+        prefs.pausedUntilMs = 0
+        prefs.resumedMs = now
+        prefs.lastSeenMs = minOf(until, now)
+        if (now < until) savingOutage = Pausing.inTurn(app) { app.db.endPause(now) }
+        pauseChanged()
+        return true
+    }
+
+    private fun pauseChanged() {
+        Pausing.load(this)
+        PauseTile.refresh(this)
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
+    }
+
+    private fun pauseOver() = PendingIntent.getBroadcast(this, 4, Intent(this, TrackingReceiver::class.java).setAction(TrackingReceiver.ACTION_PAUSE_OVER), PendingIntent.FLAG_IMMUTABLE)
 
     /**
      * Goes still at the latest fix, or asks for one if that's too old to trust (or there is none,
@@ -257,7 +329,7 @@ class TrackingService : LifecycleService() {
             val zoned = app.db.places().allNow().any { p ->
                 p.zones != null && Area.decode(p.area)?.let { Area.contains(it, at.latitude, at.longitude) } == true
             }
-            if (zoned && prefs.mode == MODE_STILL) {
+            if (zoned && recording && prefs.mode == MODE_STILL) {
                 val finer = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 4 * 60_000L).setMinUpdateIntervalMillis(3 * 60_000L).build()
                 fused.removeLocationUpdates(callback)
                 fused.requestLocationUpdates(finer, callback, Looper.getMainLooper())
@@ -278,6 +350,7 @@ class TrackingService : LifecycleService() {
             val from = prefs.lastProcessedMs.takeIf { it > 0 } ?: (now - 24 * 3_600_000L)
             app.processor.processWindow(from, now)
             prefs.lastProcessedMs = now
+            Signals.settled(this@TrackingService)
             WidgetUpdater.updateAll(this@TrackingService)
             app.namer.nameAll()
         }
@@ -290,6 +363,7 @@ class TrackingService : LifecycleService() {
         app.appScope.launch {
             app.processor.processWindow(prefs.lastProcessedMs.takeIf { it > 0 } ?: (now - 24 * 3_600_000L), now)
             prefs.lastProcessedMs = now
+            Signals.settled(this@TrackingService)
             WidgetUpdater.updateAll(this@TrackingService)
         }
     }
@@ -334,8 +408,22 @@ class TrackingService : LifecycleService() {
         if (activityPermissionOk()) ActivityRecognition.getClient(this).removeActivityTransitionUpdates(activityPendingIntent())
     }
 
+    /** Nothing more is recorded or woken for, but the recorder itself stays. */
+    private fun stopRecording(now: Long) {
+        recording = false
+        gpsOff(now)
+        unregisterReceiver(locationSwitch)
+        stopSettling()
+        getSystemService(AlarmManager::class.java).cancel(quietCheck)
+        stopEverything()
+        recent.clear()
+        stay = null
+        RecorderCheck.clear(this)
+    }
+
     override fun onDestroy() {
         running = false
+        alive = null
         if (recording) {
             gpsOff(System.currentTimeMillis())
             prefs.lastSeenMs = System.currentTimeMillis()
@@ -343,6 +431,7 @@ class TrackingService : LifecycleService() {
         }
         stopSettling()
         getSystemService(AlarmManager::class.java).cancel(quietCheck)
+        if (!prefs.enabled) getSystemService(AlarmManager::class.java).cancel(pauseOver())
         fused.removeLocationUpdates(callback)
         // Switched off, rather than stopped by Android: stop the wake-ups too.
         if (!prefs.enabled) stopEverything()
@@ -353,7 +442,10 @@ class TrackingService : LifecycleService() {
         val open = PendingIntent.getActivity(this, 0, MainActivity.intent(this), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, LifeDataApp.CHANNEL_TRACKING)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(getString(R.string.notification_recording))
+            .setContentTitle(if (prefs.paused) "Paused until " + Fmt.until(prefs.pausedUntilMs, ZoneId.systemDefault()) else getString(R.string.notification_recording))
+            .apply {
+                if (prefs.paused) addAction(0, "Resume", PendingIntent.getForegroundService(this@TrackingService, 5, Intent(this@TrackingService, TrackingService::class.java).setAction(ACTION_RESUME), PendingIntent.FLAG_IMMUTABLE))
+            }
             .setContentIntent(open)
             .setOngoing(true)
             .setSilent(true)
@@ -377,6 +469,10 @@ class TrackingService : LifecycleService() {
         const val MODE_STILL = "STILL"
         const val ACTION_MOVING = "app.lifedata.MOVING"
         const val ACTION_STILL = "app.lifedata.STILL"
+        const val ACTION_PAUSE = "app.lifedata.PAUSE"
+        const val ACTION_RESUME = "app.lifedata.RESUME"
+        /** With [ACTION_PAUSE]: when it ends. */
+        const val UNTIL = "until"
         /** No fix for this long while moving means you've stopped. */
         private const val QUIET_MS = 8 * 60_000L
         /** A fix older than this may not be where you are any more. */
@@ -389,6 +485,12 @@ class TrackingService : LifecycleService() {
         /** Whether the recorder is alive in this process. */
         @Volatile var running = false
             private set
+
+        @SuppressLint("StaticFieldLeak") // cleared in onDestroy
+        private var alive: TrackingService? = null
+
+        /** Hands [intent] to the recorder if it's running, which Android can't refuse. Main thread only. */
+        internal fun tell(intent: Intent): Boolean = alive?.act(intent) != null
 
         /** Whether Location is switched on in the phone's settings. */
         fun locationOn(context: Context) = context.getSystemService(LocationManager::class.java).isLocationEnabled
@@ -410,6 +512,7 @@ class TrackingService : LifecycleService() {
 
         fun stop(context: Context) {
             TrackingPrefs(context).enabled = false
+            Pausing.forget(context)
             context.stopService(Intent(context, TrackingService::class.java))
         }
     }

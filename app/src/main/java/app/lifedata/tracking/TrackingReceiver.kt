@@ -20,15 +20,19 @@ class TrackingReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED ->
                 if (prefs.enabled) TrackingService.start(context)
 
+            ACTION_PAUSE_OVER -> if (prefs.enabled && prefs.pausedUntilMs > 0 && !prefs.paused) {
+                if (!TrackingService.tell(intent)) TrackingService.start(context)
+            }
+
             ACTION_GEOFENCE -> {
                 val event = GeofencingEvent.fromIntent(intent) ?: return
-                if (!event.hasError() && event.geofenceTransition == Geofence.GEOFENCE_TRANSITION_EXIT && prefs.enabled) {
+                if (!event.hasError() && event.geofenceTransition == Geofence.GEOFENCE_TRANSITION_EXIT && prefs.enabled && !prefs.paused) {
                     TrackingService.start(context, TrackingService.ACTION_MOVING)
                 }
             }
 
             ACTION_ACTIVITY -> {
-                if (!ActivityTransitionResult.hasResult(intent)) return
+                if (prefs.paused || !ActivityTransitionResult.hasResult(intent)) return
                 val result = ActivityTransitionResult.extractResult(intent) ?: return
                 val app = context.applicationContext as LifeDataApp
                 val pending = goAsync()
@@ -71,6 +75,7 @@ class TrackingReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_GEOFENCE = "app.lifedata.GEOFENCE"
+        const val ACTION_PAUSE_OVER = "app.lifedata.PAUSE_OVER"
         const val ACTION_ACTIVITY = "app.lifedata.ACTIVITY"
     }
 }

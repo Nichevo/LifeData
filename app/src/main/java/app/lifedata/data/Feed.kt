@@ -1,0 +1,31 @@
+package app.lifedata.data
+
+import app.lifedata.core.CategoryNode
+import app.lifedata.core.CategoryTree
+import app.lifedata.core.DayFeed
+import app.lifedata.core.LocalDays
+import app.lifedata.core.Period
+import app.lifedata.core.Rollups
+import app.lifedata.core.TravelMode
+import java.time.LocalDate
+
+/** The file about [date] for your own apps, or null if nothing was recorded. Private places aren't named, and their time is counted as "Private". */
+suspend fun Repository.dayFeed(date: LocalDate, days: LocalDays, parts: Set<DayFeed.Part>): String? {
+    val from = days.startOf(date); val to = days.startOf(date.plusDays(1))
+    val visits = db.visits().betweenNow(from, to); val trips = db.trips().betweenNow(from, to)
+    if (visits.isEmpty() && trips.isEmpty()) return null
+    val places = db.places().allNow(); val byId = places.associateBy { it.id }
+    val tree = CategoryTree(db.categories().allNow().map { CategoryNode(it.id, it.name, it.parentId, it.colorArgb) })
+    val (hidden, open) = TimeSpent.entries(visits, trips, places).partition { it.placeId?.let { p -> byId[p]?.isPrivate } == true }
+    val minutes = Rollups(tree, days).totals(open, date, Period.DAY).filter { it.ms > 0 }.associate { it.category.name to it.ms } +
+        hidden.sumOf { minOf(it.endMs, to) - maxOf(it.startMs, from) }.let { if (it > 0) mapOf(DayFeed.PRIVATE to it) else emptyMap() }
+    return DayFeed.file(
+        date, days, minutes,
+        visits.map { v ->
+            val p = byId[v.placeId]?.takeUnless { it.isPrivate }
+            DayFeed.Visit(v.span, p?.name, tree.path(v.categoryOverrideId ?: p?.categoryId ?: CategoryTree.OTHER_ID).joinToString(" > ") { it.name }.ifEmpty { null })
+        },
+        trips.map { t -> DayFeed.Trip(t.span, TravelMode.entries.firstOrNull { it.name == t.mode } ?: TravelMode.UNKNOWN, t.distanceM) },
+        parts,
+    )
+}
