@@ -1,5 +1,17 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.data.addTag
+import app.lifedata.data.tagDay
+import app.lifedata.data.tagVisit
+import app.lifedata.core.TagIds
+import app.lifedata.ui.SectionLabel
+import app.lifedata.ui.AddTagDialog
+import app.lifedata.ui.TagChips
+import app.lifedata.ui.Accent
+import app.lifedata.ui.Paper
+import app.lifedata.ui.Inset
+import app.lifedata.ui.Soft
+import app.lifedata.ui.More
 import androidx.compose.foundation.background
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.rememberScrollState
@@ -31,7 +43,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,7 +62,6 @@ import app.lifedata.ui.Ink
 import app.lifedata.ui.Line
 import app.lifedata.ui.MainViewModel
 import app.lifedata.ui.Quiet
-import app.lifedata.ui.ScreenTitle
 import java.time.format.DateTimeFormatter
 
 @Composable
@@ -61,6 +71,8 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
     val trips by vm.dayTrips.collectAsState()
     val places by vm.places.collectAsState()
     val tree by vm.tree.collectAsState()
+    val allTags by vm.tags.collectAsState()
+    fun tagNames(ids: String?) = TagIds.decode(ids).mapNotNull { id -> allTags.firstOrNull { it.id == id }?.name }.takeIf { it.isNotEmpty() }?.joinToString(", ")
     val points by vm.dayPoints.collectAsState()
     var selected by remember { mutableStateOf<VisitEntity?>(null) }
     var picking by remember { mutableStateOf<VisitEntity?>(null) }
@@ -114,14 +126,20 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
             modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(16.dp)),
             fitKey = day,
         )
+        val dayTags by remember(day) { vm.dayTags(day) }.collectAsState(initial = emptyList())
+        var taggingDay by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            if (dayTags.isEmpty()) TextButton(onClick = { taggingDay = true }) { Text("Tag this day") }
             TextButton(onClick = { addPlace = true }) { Text("+ Add a missed visit") }
         }
+        if (dayTags.isNotEmpty()) TagChips(vm, dayTags, modifier = Modifier.padding(bottom = 8.dp)) { id, add -> vm.repo.tagDay(day, id, add) }
+        if (taggingDay) AddTagDialog(vm, allTags, onPick = { id -> taggingDay = false; vm.io { vm.repo.tagDay(day, id, true) } },
+            onNew = { name, kind -> taggingDay = false; vm.io { vm.repo.tagDay(day, vm.repo.addTag(name, kind), true) } }, onDismiss = { taggingDay = false })
         if (items.isEmpty()) {
             Text("No visits yet for this day.", color = Quiet)
             TextButton(onClick = { vm.reprocessDay() }) { Text("Re-check recorded points") }
         }
-        LazyColumn(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(16.dp))) {
+        LazyColumn(Modifier.fillMaxWidth().background(Paper, RoundedCornerShape(16.dp))) {
             items(items) { item ->
                 when (item) {
                     is VisitEntity -> {
@@ -141,6 +159,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                                 // Overseas, the clocks there are what you'll remember.
                                 Text(if (away) Fmt.clocks(item.startMs, item.endMs, place?.zone, vm.zone) else "$from to $to", color = Quiet, fontSize = 12.5.sp)
                                 item.note?.let { Text(it, color = Ink, fontSize = 12.5.sp, maxLines = 1) }
+                                tagNames(item.tags)?.let { Text("# $it", color = Accent, fontSize = 12.5.sp, maxLines = 1) }
                                 if (place?.area != null) siteOf(item, place, points)?.let { r ->
                                     val zones = app.lifedata.core.SiteBreakdown.decode(place.zones)
                                     val bits = zones.mapNotNull { z -> r.zoneMs[z.name]?.takeIf { it >= 60_000 }?.let { "${z.name} ${Fmt.duration(it)}" } } +
@@ -148,7 +167,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                                             r.elsewhereMs.takeIf { it >= 60_000 && zones.isNotEmpty() }?.let { "away ${Fmt.duration(it)}" },
                                             r.walks.takeIf { it.isNotEmpty() }?.let { "walked ${Fmt.distance(r.walkM)}" },
                                         )
-                                    if (bits.isNotEmpty()) Text(bits.joinToString(" · "), color = Color(0xFF2E9E5B), fontSize = 12.5.sp, maxLines = 2)
+                                    if (bits.isNotEmpty()) Text(bits.joinToString(" · "), color = Fmt.color(0xFF2E9E5B), fontSize = 12.5.sp, maxLines = 2)
                                 }
                             }
                             // Only the part that falls on this day counts here, so the day adds up to 24h.
@@ -171,12 +190,12 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                         onElsewhere = { if (item.isShort) filling = item else addPlace = true },
                     )
                     is TripEntity -> Row(
-                        Modifier.fillMaxWidth().background(Color(0xFFFAFAF8)).clickable { onTrip(item.startMs, item.endMs) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth().background(Inset).clickable { onTrip(item.startMs, item.endMs) }.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Box(Modifier.width(6.dp).height(20.dp).background(Fmt.color(modeColor(modeOf(item.mode))), RoundedCornerShape(3.dp)))
-                        Text("${modeName(modeOf(item.mode))}, ${Fmt.distance(item.distanceM)}${item.title?.let { " · $it" } ?: ""}${if (item.source == "manual") " ✓" else ""}", Modifier.weight(1f), color = Color(0xFF4A4F55), fontSize = 13.sp)
-                        Text(Fmt.duration(minOf(item.endMs, vm.startOf(day.plusDays(1))) - maxOf(item.startMs, vm.startOf(day))) + "  ›", color = Color(0xFF4A4F55), fontSize = 13.sp)
+                        Text("${modeName(modeOf(item.mode))}, ${Fmt.distance(item.distanceM)}${item.title?.let { " · $it" } ?: ""}${tagNames(item.tags)?.let { " · # $it" } ?: ""}${if (item.source == "manual") " ✓" else ""}", Modifier.weight(1f), color = Soft, fontSize = 13.sp)
+                        Text(Fmt.duration(minOf(item.endMs, vm.startOf(day.plusDays(1))) - maxOf(item.startMs, vm.startOf(day))) + "  ›", color = Soft, fontSize = 13.sp)
                     }
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
@@ -225,10 +244,14 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                         val zones = app.lifedata.core.SiteBreakdown.decode(place.zones)
                         zones.forEach { z -> Text("${z.name}: ${Fmt.duration(r.zoneMs[z.name] ?: 0)}") }
                         Text((if (zones.isEmpty()) "On site: " else "Elsewhere on site: ") + Fmt.duration(r.elsewhereMs))
-                        if (r.walks.isNotEmpty()) Text("Walking around: ${r.walks.size} walks, ${Fmt.distance(r.walkM)}, ${Fmt.duration(r.walkMs)}", color = Color(0xFF2E9E5B))
+                        if (r.walks.isNotEmpty()) Text("Walking around: ${r.walks.size} walks, ${Fmt.distance(r.walkM)}, ${Fmt.duration(r.walkMs)}", color = Fmt.color(0xFF2E9E5B))
                     }
                     if (v.locked) Text("Edited by you, so automatic processing keeps your changes.", color = Quiet, fontSize = 12.sp)
                     v.note?.let { Text("“$it”", Modifier.padding(top = 6.dp), color = Ink, fontSize = 14.sp) }
+                    // Its tags change while this is open, so they're read from the list behind it.
+                    val on = visits.firstOrNull { it.id == v.id }?.tags ?: v.tags.takeIf { visits.none { it.id == v.id } }
+                    SectionLabel("Tags")
+                    TagChips(vm, TagIds.decode(on), v.placeId, hint = "A tag can be a person, a project, a holiday or anything else. You can tag trips, whole days and trips away too.") { id, add -> vm.repo.tagVisit(v, id, add) }
                     app.lifedata.connect.VisitHappenings(v.startMs, v.endMs)
                     app.lifedata.ui.VisitPhotos(v.startMs, v.endMs)
                     Spacer(Modifier.height(6.dp))

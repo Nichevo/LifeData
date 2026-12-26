@@ -35,7 +35,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -118,12 +117,12 @@ fun PausedBanner(vm: MainViewModel) {
     val until by Pausing.untilMs.collectAsState()
     if (until == 0L) return
     Row(
-        Modifier.fillMaxWidth().padding(bottom = 12.dp).background(Color(0xFFFFE9BF), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().padding(bottom = 12.dp).background(tone(0xFFFFE9BF, 0xFF463815), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text("Paused until " + Fmt.until(until, vm.zone), color = Color(0xFF4A3200), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text("Nothing is recorded. It starts again by itself.", color = Color(0xFF6B4E10), fontSize = 12.5.sp)
+            Text("Paused until " + Fmt.until(until, vm.zone), color = tone(0xFF4A3200, 0xFFFFE3A8), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text("Nothing is recorded. It starts again by itself.", color = tone(0xFF6B4E10, 0xFFE3C88A), fontSize = 12.5.sp)
         }
         OutlinedButton(onClick = { Pausing.resume(context.applicationContext) }) { Text("Resume") }
     }

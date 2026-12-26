@@ -127,11 +127,15 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android starts this again whenever the phone goes dark or light.
+        Looks.load(this)
         // Turning the phone starts this again with the same request, which was already answered.
         if (savedInstanceState == null) takeRequest(intent)
         val firstRun = !TrackingPrefs(this).everStarted
         if (DropboxSync(this).isConnected) SyncWorker.schedule(this)
         setContent {
+            val dark = Looks.dark
+            LaunchedEffect(dark) { Looks.dress(this@MainActivity) }
             MaterialTheme(colorScheme = lifeDataColors()) {
                 val unlocked by vm.unlocked.collectAsState()
                 val started by vm.everUnlocked.collectAsState()
@@ -156,10 +160,10 @@ class MainActivity : FragmentActivity() {
                 )
                 Scaffold(
                     modifier = Modifier.drawWithContent { if (unlocked) drawContent() },
-                    containerColor = Ground,
+                    containerColor = Ground, contentColor = Ink,
                     snackbarHost = { SnackbarHost(snackbar) },
                     bottomBar = {
-                        if (route != "setup") NavigationBar(containerColor = androidx.compose.ui.graphics.Color.White) {
+                        if (route != "setup") NavigationBar(containerColor = Paper) {
                             tabs.forEach { (r, label, icon) ->
                                 NavigationBarItem(
                                     selected = route.startsWith(r) || (r == "trends" && (route.startsWith("drill") || route == "places")) || (r == "timeline" && (route.startsWith("place") || route.startsWith("journey"))),
@@ -184,7 +188,8 @@ class MainActivity : FragmentActivity() {
                         ) { e ->
                             app.lifedata.ui.screens.TripScreen(vm, e.arguments!!.getLong("start"), e.arguments!!.getLong("end"), onBack = { nav.popBackStack() })
                         }
-                        composable("trends") { TrendsScreen(vm, onDrill = { p, d, id -> nav.navigate("drill/$p/$d/$id") }, onPlaces = { nav.navigate("places") }, onGroup = { nav.navigate("data/group/$it") }) }
+                        composable("trends") { TrendsScreen(vm, onDrill = { p, d, id -> nav.navigate("drill/$p/$d/$id") }, onPlaces = { nav.navigate("places") }, onGroup = { nav.navigate("data/group/$it") }, onTags = { nav.navigate("trends/tags") }) }
+                        composable("trends/tags") { app.lifedata.ui.screens.TagsScreen(vm, onPlace = { nav.navigate("place/$it") }, onBack = { nav.popBackStack() }) }
                         composable("places") { app.lifedata.ui.screens.PlacesScreen(vm, onPlace = { nav.navigate("place/$it") }, onDay = { d ->
                             vm.day.value = d
                             nav.navigate("timeline") { popUpTo("today"); launchSingleTop = true }
@@ -213,7 +218,8 @@ class MainActivity : FragmentActivity() {
                             app.lifedata.ui.screens.RouteScreen(vm, e.arguments!!.getLong("from"), e.arguments!!.getLong("to"),
                                 onTrip = { s, t -> nav.navigate("trip/$s/$t") }, onJourney = { nav.navigate("journey/$it") }, onBack = { nav.popBackStack() })
                         }
-                        composable("data") { DataScreen(vm, onSetup = { nav.navigate("setup") }, onHealth = { nav.navigate("data/health") }, onGroups = { nav.navigate("data/groups") }, onFeed = { nav.navigate("data/feed") }) }
+                        composable("data") { DataScreen(vm, onSetup = { nav.navigate("setup") }, onHealth = { nav.navigate("data/health") }, onGroups = { nav.navigate("data/groups") }, onFeed = { nav.navigate("data/feed") }, onChanges = { nav.navigate("data/changes") }) }
+                        composable("data/changes") { app.lifedata.ui.screens.ChangesScreen(vm, onBack = { nav.popBackStack() }) }
                         composable("data/groups") { app.lifedata.ui.screens.GroupsScreen(vm, onGroup = { nav.navigate("data/group/$it") }, onBack = { nav.popBackStack() }) }
                         composable("data/group/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                             val id = e.arguments!!.getLong("id")

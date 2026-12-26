@@ -1,5 +1,7 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.tone
+import app.lifedata.ui.Paper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +57,7 @@ import app.lifedata.ui.Card
 import app.lifedata.ui.Dot
 import app.lifedata.ui.Fmt
 import app.lifedata.ui.Ink
+import app.lifedata.ui.Looks
 import app.lifedata.ui.MainViewModel
 import app.lifedata.ui.Quiet
 import kotlinx.coroutines.Dispatchers
@@ -164,8 +167,8 @@ private fun SideRow(letter: Char, title: String, detail: String, onChange: () ->
     Modifier.fillMaxWidth().clickable(onClick = onChange).heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 6.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
 ) {
-    Box(Modifier.size(28.dp).background(if (letter == 'A') Ink else Color(0xFFDADADA), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-        Text("$letter", color = if (letter == 'A') Color.White else Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+    Box(Modifier.size(28.dp).background(if (letter == 'A') Ink else tone(0xFFDADADA, 0xFF44484F), RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+        Text("$letter", color = if (letter == 'A') Paper else Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
     Column(Modifier.weight(1f)) {
         Text(title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -180,7 +183,7 @@ private fun Result(a: AverageDay, b: AverageDay, rows: List<ComparedCategory>) {
         Column(Modifier.padding(14.dp)) {
             Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Your average day", Modifier.weight(1f), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text("Dark is A, pale is B", color = Quiet, fontSize = 12.sp)
+                Text(if (Looks.dark) "Bright is A, dim is B" else "Dark is A, pale is B", color = Quiet, fontSize = 12.sp)
             }
             val max = rows.maxOfOrNull { maxOf(it.aMs, it.bMs) }?.coerceAtLeast(1) ?: 1
             rows.forEach { r ->

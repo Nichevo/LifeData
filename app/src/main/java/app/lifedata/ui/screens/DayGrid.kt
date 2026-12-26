@@ -1,5 +1,8 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.tone
+import app.lifedata.ui.Paper
+import app.lifedata.ui.Ground
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,8 +74,8 @@ import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-private val AwayColor = Color(0xFFD9483B)
-private val Blank = Color(0xFFE3E3DE)
+private val AwayColor: Color get() = tone(0xFFD9483B, 0xFFE4695D)
+private val Blank: Color get() = tone(0xFFE3E3DE, 0xFF33373D)
 private enum class Zoom(val label: String) { WEEK("Week"), MONTH("Month"), YEAR("Year") }
 
 private fun colorOf(s: DaySquare?, tree: CategoryTree): Color = when {
@@ -193,7 +196,7 @@ private fun MonthGrid(squares: Map<LocalDate, DaySquare>, from: LocalDate, today
                             Modifier.weight(1f).height(38.dp).background(c, RoundedCornerShape(6.dp))
                                 .border(if (d == selected) 2.5.dp else 0.dp, if (d == selected) Ink else Color.Transparent, RoundedCornerShape(6.dp))
                                 .clickable(enabled = !d.isAfter(today)) { onPick(d) }.padding(4.dp),
-                        ) { Text("${d.dayOfMonth}", color = if (c == Blank) Quiet else Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        ) { Text("${d.dayOfMonth}", color = if (c == Blank) Quiet else Paper, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                     }
                 }
             }
@@ -234,7 +237,7 @@ private fun Peek(vm: MainViewModel, glance: DayGlance, day: LocalDate, tree: Cat
     val peek by produceState<DayPeek?>(null, glance, day) { value = withContext(Dispatchers.Default) { glance.peek(day) } }
     val photos by produceState(0, day) { value = 0; value = withContext(Dispatchers.IO) { photoCount(context, vm.startOf(day), vm.startOf(day.plusDays(1))) } }
     val weather = rememberWeather(vm, day)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).background(Color(0xFFF7F7F5), RoundedCornerShape(12.dp)).padding(12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).background(Ground, RoundedCornerShape(12.dp)).padding(12.dp)) {
         Row {
             Text(day.format(DateTimeFormatter.ofPattern("EEEE d MMMM")), Modifier.weight(1f), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             weather?.let { Text(it.short, color = Quiet, fontSize = 14.sp) }

@@ -1,5 +1,7 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.More
+import app.lifedata.ui.Less
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,7 +26,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,7 +93,7 @@ fun DrillScreen(
                 val was = rollups.totals(entries, date, period, parentId = node.parentId, upToMs = now).firstOrNull { it.category.id == categoryId }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     Text("${if (names.isCurrent) names.ago else names.title}: ${Fmt.duration(drill.totalMs)}", Modifier.weight(1f), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    was?.let { Text(Fmt.delta(it.deltaMs), color = if (it.deltaMs >= 0) Color(0xFF1D6FB8) else Color(0xFFB5531A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                    was?.let { Text(Fmt.delta(it.deltaMs), color = if (it.deltaMs >= 0) More else Less, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
                 }
                 Text("Compared with ${names.comparedWith}." + if (sleepApart && categoryId == app.lifedata.core.CategoryTree.HOME_ID) " Time asleep is included here." else "", color = Quiet, fontSize = 12.sp)
             }

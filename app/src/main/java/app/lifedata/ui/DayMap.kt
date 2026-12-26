@@ -1,5 +1,6 @@
 package app.lifedata.ui
 
+import app.lifedata.core.DarkColors
 import android.os.Bundle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -31,7 +32,8 @@ data class MapPhoto(val lat: Double, val lon: Double, val badge: android.graphic
 /** A pin on the map: a visit or place, drawn as a coloured dot. */
 data class MapPin(val lat: Double, val lon: Double, val colorArgb: Long, val highlight: Boolean = false, val label: String? = null)
 
-private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
+private const val LIGHT_STYLE = "https://tiles.openfreemap.org/styles/liberty"
+private const val DARK_STYLE = "https://tiles.openfreemap.org/styles/dark"
 
 /**
  * OpenStreetMap-based map (OpenFreeMap tiles: free, no key). Shows the route as a line
@@ -63,6 +65,10 @@ fun DayMap(
     photoTap[0] = onPhotoTap
     val fitted = remember { booleanArrayOf(false) }
     val listening = remember { booleanArrayOf(false) }
+    val dark = Looks.dark
+    val drawn = remember { arrayOf(if (dark) DARK_STYLE else LIGHT_STYLE) }
+    val asked = remember { arrayOf(drawn[0]) }
+    val redraw = remember { arrayOfNulls<(Style) -> Unit>(1) }
     val context = LocalContext.current
     val mapView = remember { MapView(context).apply { onCreate(Bundle()) } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -84,6 +90,10 @@ fun DayMap(
         }
     }
     remember(mapView) {
+        // The light map is better than none.
+        mapView.addOnDidFailLoadingMapListener {
+            if (drawn[0] == DARK_STYLE) { drawn[0] = LIGHT_STYLE; mapView.getMapAsync { map -> map.setStyle(Style.Builder().fromUri(LIGHT_STYLE)) { s -> redraw[0]?.invoke(s) } } }
+        }
         mapView.getMapAsync { map ->
             map.addOnCameraMoveStartedListener { reason ->
                 if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) moved[0] = true
@@ -109,13 +119,18 @@ fun DayMap(
             // While drawing, keep the view where you put it instead of re-zooming on every tap.
             val fit = if (onTap == null) !moved[0] else !fitted[0]
             val style = map.style
-            if (style != null && style.isFullyLoaded) { draw(map, style, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit, photos, hexes); fitted[0] = true }
-            else map.setStyle(Style.Builder().fromUri(STYLE_URL)) { s -> draw(map, s, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit, photos, hexes); fitted[0] = true }
+            fun show(s: Style) { draw(map, s, listOf(route to 0xFF1F9A8AL) + routes, pins, area, fit, photos, hexes, dark); fitted[0] = true }
+            redraw[0] = ::show
+            val wanted = if (dark) DARK_STYLE else LIGHT_STYLE
+            if (wanted != asked[0]) { asked[0] = wanted; drawn[0] = wanted; map.setStyle(Style.Builder().fromUri(wanted)) { show(it) } }
+            else if (style != null && style.isFullyLoaded) show(style)
+            else map.setStyle(Style.Builder().fromUri(drawn[0])) { show(it) }
         }
     })
 }
 
-private fun draw(map: MapLibreMap, style: Style, lines: List<Pair<List<Pair<Double, Double>>, Long>>, pins: List<MapPin>, area: List<Pair<Double, Double>>?, fit: Boolean, photos: List<MapPhoto> = emptyList(), hexes: List<Pair<List<Pair<Double, Double>>, Long>> = emptyList()) {
+private fun draw(map: MapLibreMap, style: Style, lines: List<Pair<List<Pair<Double, Double>>, Long>>, pins: List<MapPin>, area: List<Pair<Double, Double>>?, fit: Boolean, photos: List<MapPhoto> = emptyList(), hexes: List<Pair<List<Pair<Double, Double>>, Long>> = emptyList(), dark: Boolean = false) {
+    fun css(argb: Long) = String.format("#%06X", (if (dark) DarkColors.of(argb) else argb) and 0xFFFFFF)
     val hexJson = """{"type":"FeatureCollection","features":[${hexes.joinToString(",") { (corners, color) ->
         val ring = (corners + corners.first()).joinToString(",") { "[${it.second},${it.first}]" }
         """{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[$ring]]},"properties":{"c":"${String.format("#%06X", color and 0xFFFFFF)}"}}"""
@@ -142,11 +157,11 @@ private fun draw(map: MapLibreMap, style: Style, lines: List<Pair<List<Pair<Doub
     }
     val route = lines.flatMap { it.first }
     val line = lines.filter { it.first.size >= 2 }.joinToString(",") { (pts, color) ->
-        val hex = String.format("#%06X", color and 0xFFFFFF)
+        val hex = css(color)
         """{"type":"Feature","geometry":{"type":"LineString","coordinates":[${pts.joinToString(",") { "[${it.second},${it.first}]" }}]},"properties":{"c":"$hex"}}"""
     }
     val points = pins.joinToString(",") { p ->
-        val hex = String.format("#%06X", p.colorArgb and 0xFFFFFF)
+        val hex = css(p.colorArgb)
         """{"type":"Feature","geometry":{"type":"Point","coordinates":[${p.lon},${p.lat}]},"properties":{"c":"$hex","h":${p.highlight},"t":${JSONObject.quote(p.label.orEmpty())}}}"""
     }
     val routeJson = """{"type":"FeatureCollection","features":[$line]}"""
@@ -170,8 +185,8 @@ private fun draw(map: MapLibreMap, style: Style, lines: List<Pair<List<Pair<Doub
             PropertyFactory.textField(Expression.get("t")),
             // One the map's own style uses, or nothing would be drawn.
             PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
-            PropertyFactory.textSize(13f), PropertyFactory.textColor("#1A1A1A"),
-            PropertyFactory.textHaloColor("#FFFFFF"), PropertyFactory.textHaloWidth(1.5f),
+            PropertyFactory.textSize(13f), PropertyFactory.textColor(if (dark) "#FFFFFF" else "#1A1A1A"),
+            PropertyFactory.textHaloColor(if (dark) "#111216" else "#FFFFFF"), PropertyFactory.textHaloWidth(1.5f),
             PropertyFactory.textAnchor("top"), PropertyFactory.textOffset(arrayOf(0f, 0.8f)),
         ))
     }

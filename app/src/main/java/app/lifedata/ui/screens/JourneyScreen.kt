@@ -1,5 +1,7 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.Inset
+import app.lifedata.ui.Soft
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -109,7 +110,7 @@ internal fun LegStrip(j: Journey, modifier: Modifier = Modifier, longestMs: Long
 internal fun JourneyRow(
     j: Journey, places: List<PlaceEntity>, open: Boolean, /** How much of a stretch falls on the day shown. */ msOnDay: (Span) -> Long, clocks: (Span) -> String,
     onToggle: () -> Unit, onLeg: (JourneyLeg) -> Unit, onWait: (JourneyWait) -> Unit, onOpen: () -> Unit,
-) = Column(Modifier.fillMaxWidth().background(Color(0xFFFAFAF8))) {
+) = Column(Modifier.fillMaxWidth().background(Inset)) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(journeyName(j, places), Modifier.weight(1f), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -138,10 +139,10 @@ private fun LegRow(mode: TravelMode?, title: String, detail: String, time: Strin
 ) {
     Box(Modifier.width(6.dp).height(24.dp).background(Fmt.color(mode?.let { modeColor(it) } ?: WAITING), RoundedCornerShape(3.dp)))
     Column(Modifier.weight(1f)) {
-        Text(title, color = if (bold) Ink else Color(0xFF4A4F55), fontSize = 14.sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
+        Text(title, color = if (bold) Ink else Soft, fontSize = 14.sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)
         if (detail.isNotEmpty()) Text(detail, color = Quiet, fontSize = 12.sp)
     }
-    Text(time + if (onClick != null) "  ›" else "", color = Color(0xFF4A4F55), fontSize = 13.sp)
+    Text(time + if (onClick != null) "  ›" else "", color = Soft, fontSize = 13.sp)
 }
 
 /** The recorded way there, a line for each leg in its colour. Legs whose points are gone are left out. */

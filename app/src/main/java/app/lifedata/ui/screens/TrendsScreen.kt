@@ -1,5 +1,7 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.More
+import app.lifedata.ui.Less
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,7 +28,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,7 +52,7 @@ import app.lifedata.ui.names
 import java.time.LocalDate
 
 @Composable
-fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPlaces: () -> Unit, onGroup: (Long) -> Unit) {
+fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPlaces: () -> Unit, onGroup: (Long) -> Unit, onTags: () -> Unit) {
     val time by vm.shownTime.collectAsState()
     val entries = time.entries; val rollups = time.rollups
     var period by rememberSaveable { mutableStateOf(Period.WEEK) }
@@ -112,7 +113,7 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
             totals.forEach { t ->
                 TotalRow(
                     Fmt.color(t.category.colorArgb), t.category.name, Fmt.duration(t.ms), Fmt.delta(t.deltaMs),
-                    trailingColor = if (t.deltaMs >= 0) Color(0xFF1D6FB8) else Color(0xFFB5531A),
+                    trailingColor = if (t.deltaMs >= 0) More else Less,
                     selected = t.category.id == selectedCat, onClick = { picked = t.category.id },
                 )
             }
@@ -135,6 +136,7 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
         ) { Text("Drill into ${selected?.name ?: "category"}: groups, places, visits") }
         selected?.takeIf { it.id != Sleep.ID }?.let { androidx.compose.material3.TextButton(onClick = { onGroup(it.id) }, modifier = Modifier.fillMaxWidth()) { Text("Change ${it.name}: its name, colour or places") } }
 
+        OutlinedButton(onClick = onTags, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 4.dp)) { Text("Tags: time by person, project or holiday") }
         TravelCard(vm, period, date)
         GoalsCard(vm)
         androidx.compose.foundation.layout.Spacer(Modifier.height(24.dp))
@@ -164,4 +166,4 @@ private fun SleepCard(time: ShownTime, date: LocalDate, today: LocalDate, period
     }
 }
 
-internal fun deltaColor(ms: Long) = if (ms >= 0) Color(0xFF1D6FB8) else Color(0xFFB5531A)
+internal fun deltaColor(ms: Long) = if (ms >= 0) More else Less

@@ -1,5 +1,10 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.Good
+import app.lifedata.ui.Track
+import app.lifedata.ui.More
+import app.lifedata.ui.Less
+import app.lifedata.ui.Danger
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -94,7 +98,7 @@ fun GoalsCard(vm: MainViewModel) {
         if (goals.isEmpty()) Text("Set weekly targets, like 3 gym visits or 15 km walked.", Modifier.padding(14.dp), color = Quiet, fontSize = 14.sp)
         weekProgress(vm, goals).forEach { p ->
             val g = p.goal
-            val color = if (g.kind == GoalKind.DISTANCE) Color(0xFF1F9A8A) else Fmt.color(g.categoryId?.let { tree.byId[it]?.colorArgb } ?: 0xFF9AA0A6)
+            val color = if (g.kind == GoalKind.DISTANCE) Fmt.color(0xFF1F9A8A) else Fmt.color(g.categoryId?.let { tree.byId[it]?.colorArgb } ?: 0xFF9AA0A6)
             val valueText = when (g.kind) {
                 GoalKind.TIME -> Fmt.duration((p.value * 3_600_000).toLong())
                 GoalKind.VISITS -> "%.0f".format(p.value)
@@ -103,11 +107,11 @@ fun GoalsCard(vm: MainViewModel) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(goalLabel(g, g.categoryId?.let { tree.byId[it]?.name }), Modifier.weight(1f), color = Ink, fontSize = 14.sp)
-                    Text(valueText + if (p.met) "  ✓" else "", color = if (p.met) Color(0xFF1E7B44) else Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(valueText + if (p.met) "  ✓" else "", color = if (p.met) Good else Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     TextButton(onClick = { vm.io { vm.repo.deleteGoal(g.id) } }) { Text("Remove", fontSize = 12.sp) }
                 }
-                Box(Modifier.fillMaxWidth().height(8.dp).background(Color(0xFFEDEDEA), RoundedCornerShape(4.dp))) {
-                    val barColor = if (g.atMost && !p.met) Color(0xFFB3261E) else color
+                Box(Modifier.fillMaxWidth().height(8.dp).background(Track, RoundedCornerShape(4.dp))) {
+                    val barColor = if (g.atMost && !p.met) Danger else color
                     Box(Modifier.fillMaxWidth(p.fraction.toFloat()).height(8.dp).background(barColor, RoundedCornerShape(4.dp)))
                 }
             }
@@ -220,7 +224,7 @@ fun TravelCard(vm: MainViewModel, period: Period, date: LocalDate) {
                 Text(Fmt.distance(m.distanceM), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     if (kotlin.math.abs(diff) < 0.5) "same" else (if (diff > 0) "▲ " else "▼ ") + "%.0f km".format(kotlin.math.abs(diff)),
-                    Modifier.padding(start = 10.dp), color = if (diff >= 0) Color(0xFF1D6FB8) else Color(0xFFB5531A), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    Modifier.padding(start = 10.dp), color = if (diff >= 0) More else Less, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 )
             }
         }

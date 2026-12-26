@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import app.lifedata.data.AppDatabase
 import app.lifedata.data.Repository
+import app.lifedata.data.trimChanges
 import app.lifedata.processing.DayProcessor
 import app.lifedata.processing.PlaceNamer
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +31,7 @@ class LifeDataApp : Application() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_ALERTS, "Recording has stopped", NotificationManager.IMPORTANCE_DEFAULT)
         )
+        app.lifedata.ui.Looks.load(this)
         app.lifedata.tracking.Pausing.load(this)
         app.lifedata.summary.SummaryWorker.schedule(this)
         app.lifedata.tracking.RecorderCheck.schedule(this)
@@ -39,6 +41,7 @@ class LifeDataApp : Application() {
             repo.fixHomeWorkCategories()
             app.lifedata.data.Upgrades.run(this@LifeDataApp, repo)
             repo.trimPoints(app.lifedata.ui.screens.DataPrefs.keepPointsDays(this@LifeDataApp))
+            repo.trimChanges()
             db.gpsOn().deleteOlderThan(System.currentTimeMillis() - 90 * 86_400_000L)
             // Re-detect the last day on each start so improvements to detection apply to recent data.
             val now = System.currentTimeMillis()
@@ -48,6 +51,12 @@ class LifeDataApp : Application() {
             runCatching { app.lifedata.widget.WidgetUpdater.publishPreviews(this@LifeDataApp) }
         }
         org.maplibre.android.MapLibre.getInstance(this)
+    }
+
+    /** The phone went dark or light. Widgets are drawn ahead of time, so they need drawing again. */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (app.lifedata.ui.Looks.load(this, newConfig)) appScope.launch { app.lifedata.widget.WidgetUpdater.updateAll(this@LifeDataApp) }
     }
 
     companion object {

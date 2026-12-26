@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import app.lifedata.core.Area
 import app.lifedata.core.AutoCategorise
 import app.lifedata.core.CategoryTree
+import app.lifedata.core.ChangeWhat
 import app.lifedata.core.Corrections
 import app.lifedata.core.Covered
 import app.lifedata.core.Gaps
@@ -34,6 +35,7 @@ import app.lifedata.data.VisitEntity.Companion.FIXED_END
 import app.lifedata.data.VisitEntity.Companion.FIXED_START
 import app.lifedata.data.dataLock
 import app.lifedata.data.fits
+import app.lifedata.data.noting
 import app.lifedata.data.toCore
 import app.lifedata.data.toVisit
 import kotlinx.coroutines.sync.withLock
@@ -69,7 +71,8 @@ class DayProcessor(private val db: AppDatabase, private val zone: () -> ZoneId =
         val points = db.points().between(t.startMs, t.endMs + 1)
         val slack = 15 * 60_000L
         if (points.size < 2 || points.first().timeMs > t.startMs + slack || points.last().timeMs < t.endMs - slack) return@withLock false
-        db.withTransaction {
+        db.withTransaction { db.noting(ChangeWhat.RESET_TRIP) { noting ->
+            noting.about = t.id
             db.trips().delete(t.id)
             // Stops you'd corrected or written about before joining over them come back as they were.
             Pauses.decode(t.pauses).map { it.toVisit() }.forEach { stop ->
@@ -77,7 +80,7 @@ class DayProcessor(private val db: AppDatabase, private val zone: () -> ZoneId =
                 db.visits().insertAll(parts.mapIndexed { i, p -> stop.copy(startMs = p.startMs, endMs = p.endMs, note = stop.note.takeIf { i == 0 }) })
             }
             process(t.startMs - 3_600_000L, t.endMs + 3_600_000L)
-        }
+        } }
         true
     }
 

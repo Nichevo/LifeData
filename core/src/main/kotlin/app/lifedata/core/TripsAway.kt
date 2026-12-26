@@ -11,7 +11,7 @@ data class AwayPlace(val id: Long, val name: String, val town: String?, val coun
 }
 
 /** Your changes to one trip away, matched to it by the time it covers. */
-data class AwayEdit(val id: Long, val span: Span, val name: String? = null, val hidden: Boolean = false, /** You chose the dates yourself. */ val dates: Boolean = false)
+data class AwayEdit(val id: Long, val span: Span, val name: String? = null, val hidden: Boolean = false, /** You chose the dates yourself. */ val dates: Boolean = false, val tags: List<Long> = emptyList())
 
 /** Nights in a row in one town. */
 data class Slept(val label: String, val from: LocalDate, val nights: Int, val placeId: Long, val lat: Double, val lon: Double) {

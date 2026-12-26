@@ -38,6 +38,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lifedata.data.tagTrip
+import app.lifedata.core.TagIds
+import app.lifedata.ui.TagChips
 import app.lifedata.LifeDataApp
 import app.lifedata.core.ChartPoint
 import app.lifedata.core.Pauses
@@ -62,8 +65,8 @@ import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 
-private val Teal = Color(0xFF1F9A8A)
-private val Earth = Color(0xFF8A6D3B)
+private val Teal: Color get() = Fmt.color(0xFF1F9A8A)
+private val Earth: Color get() = Fmt.color(0xFF8A6D3B)
 
 /** One trip in detail: the route, distance, time, speed or pace, climb, charts and km splits. */
 @Composable
@@ -146,6 +149,7 @@ fun TripScreen(vm: MainViewModel, startMs: Long, routeEndMs: Long, onBack: () ->
                 Text("  ${modeName(mode)}${when (trip?.source) { "manual" -> " (set by you)"; "mileagelog" -> " (from your mileage app)"; else -> "" }}", color = Ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 androidx.compose.material3.OutlinedButton(onClick = { choosing = true }, enabled = trip != null) { Text("Wrong? Change") }
             }
+            trip?.let { t -> TagChips(vm, TagIds.decode(t.tags), modifier = Modifier.padding(top = 6.dp)) { id, add -> vm.repo.tagTrip(t, id, add) } }
             offer?.let { o -> RouteOfferCard(vm, o, places) { offer = null } }
             nextTrip?.takeIf { it.source != "mileagelog" && trip?.source != "mileagelog" }?.let { nt ->
                 val gap = nt.startMs - endMs
