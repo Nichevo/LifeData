@@ -1,5 +1,6 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.tone
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -46,7 +46,7 @@ fun GapRow(gap: Gap, places: List<PlaceEntity>, dayStartMs: Long, dayEndMs: Long
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Canvas(Modifier.width(6.dp).height(36.dp)) {
-                drawLine(Color(0xFFB5B8BC), Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), size.width, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
+                drawLine(tone(0xFFB5B8BC, 0xFF6B7078), Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), size.width, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
             }
             Column(Modifier.weight(1f)) {
                 Text(if (gap.paused) "Paused by you" else if (gap.removed) "Removed by you" else "Not recorded", color = Quiet, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)

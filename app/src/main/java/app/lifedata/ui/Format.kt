@@ -1,6 +1,7 @@
 package app.lifedata.ui
 
 import androidx.compose.ui.graphics.Color
+import app.lifedata.core.DarkColors
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -72,5 +73,6 @@ object Fmt {
 
     fun distance(m: Double) = if (m >= 1000) "%.1f km".format(m / 1000) else "%.0f m".format(m)
 
-    fun color(argb: Long) = Color(argb.toInt())
+    /** For a group, a trip type or a tag: lightened in the dark, so it can still be seen. */
+    fun color(argb: Long) = Color((if (Looks.dark) DarkColors.of(argb) else argb).toInt())
 }

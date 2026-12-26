@@ -1,5 +1,6 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.tone
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,7 +38,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -96,7 +96,7 @@ fun RegularRoutes(vm: MainViewModel, onRoute: (Long, Long) -> Unit) {
                     Text("${name(r.fromId)} → ${name(r.toId)}", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Text("${r.runs.size} journeys · ${modeName(r.mode).lowercase()} · best ${Fmt.duration(r.bestMs)}, worst ${Fmt.duration(r.worstMs)}", color = Quiet, fontSize = 12.sp)
                     rules.modeFor(r.fromId, r.toId)?.let {
-                        Text("Always ${modeName(it)}", Modifier.padding(top = 3.dp).background(Color(0xFFE6F2EA), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 1.dp), color = Color(0xFF1E5B35), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Always ${modeName(it)}", Modifier.padding(top = 3.dp).background(tone(0xFFE6F2EA, 0xFF1D3527), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 1.dp), color = tone(0xFF1E5B35, 0xFFA6E0BA), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Text(Fmt.duration(r.usualMs) + "  ›", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)

@@ -8,7 +8,7 @@ import kotlinx.serialization.json.Json
 @Serializable
 data class Pause(
     val startMs: Long, val endMs: Long, val placeId: Long, val categoryId: Long? = null,
-    val source: String = "auto", val locked: Boolean = false, val note: String? = null, val fixed: Int = 0,
+    val source: String = "auto", val locked: Boolean = false, val note: String? = null, val fixed: Int = 0, val tags: String? = null,
 )
 
 object Pauses {

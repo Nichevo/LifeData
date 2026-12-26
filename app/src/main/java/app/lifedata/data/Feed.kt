@@ -6,8 +6,12 @@ import app.lifedata.core.DayFeed
 import app.lifedata.core.LocalDays
 import app.lifedata.core.Period
 import app.lifedata.core.Rollups
+import app.lifedata.core.TagIds
 import app.lifedata.core.TravelMode
 import java.time.LocalDate
+
+/** Tags on trips away that touch this time. */
+private suspend fun Repository.awayTags(from: Long, to: Long): List<Long> = db.awayEdits().allNow().filter { !it.hidden && it.startMs < to && it.endMs > from }.flatMap { TagIds.decode(it.tags) }
 
 /** The file about [date] for your own apps, or null if nothing was recorded. Private places aren't named, and their time is counted as "Private". */
 suspend fun Repository.dayFeed(date: LocalDate, days: LocalDays, parts: Set<DayFeed.Part>): String? {
@@ -19,13 +23,16 @@ suspend fun Repository.dayFeed(date: LocalDate, days: LocalDays, parts: Set<DayF
     val (hidden, open) = TimeSpent.entries(visits, trips, places).partition { it.placeId?.let { p -> byId[p]?.isPrivate } == true }
     val minutes = Rollups(tree, days).totals(open, date, Period.DAY).filter { it.ms > 0 }.associate { it.category.name to it.ms } +
         hidden.sumOf { minOf(it.endMs, to) - maxOf(it.startMs, from) }.let { if (it > 0) mapOf(DayFeed.PRIVATE to it) else emptyMap() }
+    val tags = db.tags().allNow().associate { it.id to it.name }
+    fun names(ids: List<Long>) = ids.mapNotNull { tags[it] }
+    val whole = db.dayTags().allNow().filter { it.day == date.toEpochDay() }.flatMap { TagIds.decode(it.tags) } + awayTags(from, to)
     return DayFeed.file(
         date, days, minutes,
         visits.map { v ->
             val p = byId[v.placeId]?.takeUnless { it.isPrivate }
-            DayFeed.Visit(v.span, p?.name, tree.path(v.categoryOverrideId ?: p?.categoryId ?: CategoryTree.OTHER_ID).joinToString(" > ") { it.name }.ifEmpty { null })
+            DayFeed.Visit(v.span, p?.name, tree.path(v.categoryOverrideId ?: p?.categoryId ?: CategoryTree.OTHER_ID).joinToString(" > ") { it.name }.ifEmpty { null }, names(TagIds.decode(v.tags)))
         },
-        trips.map { t -> DayFeed.Trip(t.span, TravelMode.entries.firstOrNull { it.name == t.mode } ?: TravelMode.UNKNOWN, t.distanceM) },
-        parts,
+        trips.map { t -> DayFeed.Trip(t.span, TravelMode.entries.firstOrNull { it.name == t.mode } ?: TravelMode.UNKNOWN, t.distanceM, names(TagIds.decode(t.tags))) },
+        parts, names(whole.distinct()),
     )
 }

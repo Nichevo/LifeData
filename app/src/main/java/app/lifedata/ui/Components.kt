@@ -23,6 +23,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,18 +38,13 @@ import androidx.compose.ui.unit.sp
 import app.lifedata.core.CategoryNode
 import app.lifedata.core.CategoryTree
 
-val Ink = Color(0xFF1A1A1A)
-val Quiet = Color(0xFF5F6368)
-val Line = Color(0xFFE6E6E2)
-val Ground = Color(0xFFF7F7F5)
-val Accent = Color(0xFF3B6FD8)
 
 @Composable
 fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier
             .fillMaxWidth()
-            .background(Color.White, RoundedCornerShape(16.dp))
+            .background(Paper, RoundedCornerShape(16.dp))
             .border(1.dp, Line, RoundedCornerShape(16.dp))
             .padding(vertical = 4.dp),
         content = content,
@@ -95,7 +91,7 @@ fun TotalRow(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 44.dp)
-            .background(if (selected) Color(0xFFF1F1EC) else Color.Transparent)
+            .background(if (selected) Tint else Color.Transparent)
             .let { if (onClick != null) it.clickable(onClick = onClick) else it }
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -148,4 +144,9 @@ fun SectionLabel(text: String) =
     Text(text.uppercase(), Modifier.padding(top = 14.dp, bottom = 6.dp), color = Quiet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
 
 @Composable
-fun lifeDataColors() = MaterialTheme.colorScheme.copy(primary = Accent, background = Ground, surface = Color.White)
+fun lifeDataColors() = if (!Looks.dark) MaterialTheme.colorScheme.copy(primary = Accent, background = Ground, surface = Paper) else darkColorScheme(
+    primary = Accent, onPrimary = Color(0xFF10244F), background = Ground, onBackground = Ink, surface = Paper, onSurface = Ink, surfaceVariant = Tint, onSurfaceVariant = Quiet,
+    secondaryContainer = Color(0xFF34497A), onSecondaryContainer = Color(0xFFE3EBFF), outline = Color(0xFF6B7078), outlineVariant = Line, surfaceTint = Paper,
+    surfaceContainerLowest = Ground, surfaceContainerLow = Paper, surfaceContainer = Paper, surfaceContainerHigh = Color(0xFF26292E), surfaceContainerHighest = Track,
+    inverseSurface = Ink, inverseOnSurface = Ground, inversePrimary = Color(0xFF3B6FD8),
+)

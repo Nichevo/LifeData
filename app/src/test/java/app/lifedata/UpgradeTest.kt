@@ -7,14 +7,17 @@ import app.lifedata.data.AppDatabase
 import app.lifedata.data.CategoryEntity
 import app.lifedata.data.OutageEntity
 import app.lifedata.data.PlaceEntity
+import app.lifedata.data.Repository
 import app.lifedata.data.TripEntity
 import app.lifedata.data.VisitEntity
+import app.lifedata.data.undoChange
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** Opening data saved by the previous version. Room checks the resulting tables against the code as it opens. */
 @RunWith(RobolectricTestRunner::class)
@@ -23,7 +26,45 @@ class UpgradeTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
 
     /** Takes out what version 14 added: time asleep. */
-    private fun withoutVersion14(old: SQLiteDatabase) = old.execSQL("DROP TABLE sleeps")
+    private fun withoutVersion14(old: SQLiteDatabase) { withoutVersion15(old); old.execSQL("DROP TABLE sleeps") }
+
+    /** Takes out what version 15 added: tags, and what can be undone. */
+    private fun withoutVersion15(old: SQLiteDatabase) {
+        listOf("tags", "day_tags", "changes").forEach { old.execSQL("DROP TABLE $it") }
+        listOf("visits", "trips", "away_edits").forEach { dropColumn(old, it, "tags") }
+    }
+
+    /** Makes the table again without [column], because this SQLite can't drop one. */
+    private fun dropColumn(old: SQLiteDatabase, table: String, column: String) {
+        fun texts(sql: String) = old.rawQuery(sql, null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        val create = texts("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '$table'").single()
+        val indexes = texts("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = '$table' AND sql IS NOT NULL")
+        val without = create.replace(Regex(", *`$column` [^,)]*"), "")
+        check(without != create) { create }
+        old.execSQL("ALTER TABLE $table RENAME TO before_$table")
+        old.execSQL(without)
+        val kept = old.rawQuery("SELECT * FROM $table", null).use { it.columnNames.joinToString() }
+        old.execSQL("INSERT INTO $table ($kept) SELECT $kept FROM before_$table")
+        old.execSQL("DROP TABLE before_$table")
+        indexes.forEach { old.execSQL(it) }
+    }
+
+    @Test fun `version 14 data opens untagged, and changes to it can be undone`() = runBlocking {
+        val name = "upgrade14.db"
+        AppDatabase.open(context, name).apply { visits().insertAll(listOf(VisitEntity(1, 10, 20, 5, note = "hi"))); trips().insertAll(listOf(TripEntity(2, 20, 30, 1500.0, "WALKING"))); close() }
+        SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
+            withoutVersion15(old)
+            old.version = 14
+        }
+        val db = AppDatabase.open(context, name)
+        val visits = listOf(VisitEntity(1, 10, 20, 5, note = "hi"))
+        assertEquals(visits, db.visits().allNow())
+        assertEquals(listOf(TripEntity(2, 20, 30, 1500.0, "WALKING")), db.trips().allNow())
+        val repo = Repository(db)
+        repo.deleteVisit(visits[0]); assertEquals(emptyList(), db.visits().allNow())
+        assertTrue(repo.undoChange(db.changes().sinceNow(0).single().id)); assertEquals(visits, db.visits().allNow())
+        db.close()
+    }
 
     @Test fun `version 13 data opens with nothing asleep yet`() = runBlocking {
         val name = "upgrade13.db"

@@ -2,6 +2,9 @@ package app.lifedata.ui.screens
 
 import android.content.Context
 import android.net.Uri
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -29,6 +32,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lifedata.ui.Looks
+import app.lifedata.ui.Look
 import app.lifedata.core.Exporters
 import app.lifedata.tracking.Pausing
 import app.lifedata.tracking.TrackingPrefs
@@ -46,7 +51,7 @@ import java.io.IOException
 import java.io.OutputStream
 
 @Composable
-fun DataScreen(vm: MainViewModel, onSetup: () -> Unit, onHealth: () -> Unit, onGroups: () -> Unit, onFeed: () -> Unit) {
+fun DataScreen(vm: MainViewModel, onSetup: () -> Unit, onHealth: () -> Unit, onGroups: () -> Unit, onFeed: () -> Unit, onChanges: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { TrackingPrefs(context) }
     var recording by remember { mutableStateOf(prefs.enabled) }
@@ -117,7 +122,16 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit, onHealth: () -> Unit, onG
         Card {
             LinkRow("Your groups", "Rename, recolour, add or delete them, and file places", onGroups)
             LinkRow("Feed your own apps", "A file each day, or a signal when you arrive or leave", onFeed)
+            LinkRow("Recently changed", "Undo a correction, merge or deletion from the last 30 days", onChanges)
         }
+
+        SectionLabel("Appearance")
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            Look.entries.forEachIndexed { i, l ->
+                SegmentedButton(Looks.choice == l, { Looks.choose(context, l); vm.io { app.lifedata.widget.WidgetUpdater.updateAll(context) } }, SegmentedButtonDefaults.itemShape(i, Look.entries.size), icon = {}) { Text(l.label, fontSize = 13.sp, maxLines = 1) }
+            }
+        }
+        Text("Maps and widgets change too. Following your phone, that's whenever its own dark theme comes on, such as at sunset.", Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp)
 
         SectionLabel("Master copy")
         Card {

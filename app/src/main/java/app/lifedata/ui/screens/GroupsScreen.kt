@@ -1,5 +1,6 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.Danger
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,7 +44,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -285,7 +285,7 @@ fun GroupScreen(vm: MainViewModel, id: Long, onGroup: (Long) -> Unit, onPlace: (
             Button(onClick = onAddPlaces, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("+ Add places to ${node.name}") }
             Text("Pick from everywhere you've been. Past and future visits both count.", Modifier.padding(top = 4.dp), color = Quiet, fontSize = 12.sp)
         }
-        if (!needed) TextButton(onClick = { deleting = true }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("Delete this group…", color = Color(0xFFB3261E)) }
+        if (!needed) TextButton(onClick = { deleting = true }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("Delete this group…", color = Danger) }
         Spacer(Modifier.height(24.dp))
     }
 
@@ -307,7 +307,7 @@ fun GroupScreen(vm: MainViewModel, id: Long, onGroup: (Long) -> Unit, onPlace: (
                     "A weekly goal for it goes as well.".takeIf { goals.any { it.categoryId == id } },
                 ).joinToString(" "))
             },
-            confirmButton = { TextButton(onClick = { vm.io { vm.repo.deleteGroup(id) }; deleting = false }) { Text("Delete", color = Color(0xFFB3261E)) } },
+            confirmButton = { TextButton(onClick = { vm.io { vm.repo.deleteGroup(id) }; deleting = false }) { Text("Delete", color = Danger) } },
             dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } },
         )
     }

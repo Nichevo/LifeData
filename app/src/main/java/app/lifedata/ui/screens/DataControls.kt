@@ -1,5 +1,6 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.Danger
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,7 +27,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -84,7 +84,7 @@ fun DataControls(vm: MainViewModel) {
             OutlinedButton(onClick = { fullCopy.launch("lifedata-full.db") }, modifier = Modifier.fillMaxWidth()) { Text("Export everything (full database copy)") }
             Text("Not encrypted: keep it somewhere private. The Dropbox backup is the encrypted version.", color = Quiet, fontSize = 12.sp)
             OutlinedButton(onClick = { pickingDay = true }, modifier = Modifier.fillMaxWidth()) { Text("Delete a day…") }
-            TextButton(onClick = { wipe = true }, modifier = Modifier.fillMaxWidth()) { Text("Delete all my data", color = Color(0xFFB3261E)) }
+            TextButton(onClick = { wipe = true }, modifier = Modifier.fillMaxWidth()) { Text("Delete all my data", color = Danger) }
             message?.let { Text(it, color = Ink, fontSize = 13.sp) }
         }
     }
@@ -107,14 +107,14 @@ fun DataControls(vm: MainViewModel) {
         AlertDialog(
             onDismissRequest = { confirmDay = null },
             title = { Text("Delete ${d.format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy"))}?") },
-            text = { Text("All visits, trips and GPS points from that day are removed from this phone. This can't be undone (unless you restore a backup).") },
+            text = { Text("All visits, trips and GPS points from that day are removed from this phone. You can put it back for 30 days, under Recently changed. To remove it for good before then, clear that list.") },
             confirmButton = { TextButton(onClick = {
                 vm.io {
                     vm.repo.deleteDay(vm.startOf(d), vm.startOf(d.plusDays(1))); app.lifedata.processing.Weather.forget(context)
                     message = "Deleted ${d.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}."
                 }
                 confirmDay = null
-            }) { Text("Delete", color = Color(0xFFB3261E)) } },
+            }) { Text("Delete", color = Danger) } },
             dismissButton = { TextButton(onClick = { confirmDay = null }) { Text("Cancel") } },
         )
     }
@@ -135,7 +135,7 @@ fun DataControls(vm: MainViewModel) {
                     message = "All data deleted."
                 }
                 wipe = false
-            }) { Text("Delete everything", color = Color(0xFFB3261E)) } },
+            }) { Text("Delete everything", color = Danger) } },
             dismissButton = { TextButton(onClick = { wipe = false }) { Text("Cancel") } },
         )
     }

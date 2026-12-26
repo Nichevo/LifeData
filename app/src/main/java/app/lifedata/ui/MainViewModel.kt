@@ -4,6 +4,10 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.lifedata.data.tagTime
+import app.lifedata.data.TagEntity
+import app.lifedata.core.TagTime
+import app.lifedata.core.TagIds
 import app.lifedata.LifeDataApp
 import app.lifedata.connect.SleepSync
 import app.lifedata.core.Asleep
@@ -202,6 +206,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** The last four weeks of recording, worked out afresh each time it's asked for. */
+    val tags: StateFlow<List<TagEntity>> = app.db.tags().all().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** What each tag adds up to. Null until it's been worked out. */
+    val tagTime: StateFlow<TagTime?> = combine(app.db.visits().all(), app.db.trips().all(), app.db.dayTags().all(), away, days) { v, t, d, a, l -> tagTime(v, t, d, a?.trips.orEmpty(), l) }
+        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** The tags on a whole day. */
+    fun dayTags(d: LocalDate): Flow<List<Long>> = app.db.dayTags().all().map { l -> l.filter { it.day == d.toEpochDay() }.flatMap { TagIds.decode(it.tags) } }
+
     suspend fun health(): Repository.Health? = withContext(Dispatchers.IO) {
         val p = TrackingPrefs(app)
         repo.health(days.value, recordingStopped(System.currentTimeMillis()), p.gpsOnMs.takeIf { it > 0 && TrackingService.running })

@@ -79,9 +79,11 @@ data class VisitEntity(
      * what is detected, so correcting the visit you're in doesn't stop it counting.
      */
     val fixed: Int = 0,
+    /** The tags you put on it (see app.lifedata.core.TagIds). */
+    val tags: String? = null,
 ) {
     /** Detection works around these instead of replacing them. */
-    val isKept: Boolean get() = locked || note != null || source != "auto"
+    val isKept: Boolean get() = locked || note != null || tags != null || source != "auto"
     val span: Span get() = Span(startMs, endMs)
 
     companion object {
@@ -145,6 +147,23 @@ data class AwayEditEntity(
     val hidden: Boolean = false,
     /** The times are ones you chose, not only where to find the trip. */
     val dates: Boolean = false,
+    /** The tags you put on it (see app.lifedata.core.TagIds). */
+    val tags: String? = null,
+)
+
+/** A person, a project or anything else you want time added up for. */
+@Entity(tableName = "tags")
+data class TagEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, /** See app.lifedata.core.TagKind. */ val kind: String, val colorArgb: Long)
+
+/** The tags on a whole day. [day] is its epoch day. */
+@Entity(tableName = "day_tags")
+data class DayTagsEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val day: Long, val tags: String)
+
+/** Something you changed in the last 30 days and how to put it back: [data] is a zipped app.lifedata.core.ChangeSet. */
+@Entity(tableName = "changes")
+data class ChangeEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0, val atMs: Long, /** See app.lifedata.core.ChangeWhat. */ val what: String,
+    val data: ByteArray, val undoneMs: Long? = null,
 )
 
 @Entity(tableName = "trips", indices = [Index("startMs")])
@@ -163,6 +182,8 @@ data class TripEntity(
     val extJson: String? = null,
     /** Stops you turned into pauses by joining two trips, so undoing it can put them back (see app.lifedata.core.Pauses). */
     val pauses: String? = null,
+    /** The tags you put on it (see app.lifedata.core.TagIds). An automatic trip becomes yours when you tag it, so it's kept. */
+    val tags: String? = null,
 ) {
     val span: Span get() = Span(startMs, endMs)
 

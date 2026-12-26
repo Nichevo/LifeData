@@ -1,5 +1,6 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.Danger
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lifedata.core.Geo
@@ -99,7 +99,7 @@ fun SplitDialog(startMs: Long, endMs: Long, zone: ZoneId, onSplit: (Long) -> Uni
                 Spacer(Modifier.height(12.dp))
                 TimeInput(at)
                 if (ok) Text("Cut at ${dayAndTime(atMs, zone)}", color = Quiet, fontSize = 13.sp)
-                else Text("Pick a time between ${dayAndTime(startMs, zone)} and ${dayAndTime(endMs, zone)}.", color = Color(0xFFB3261E), fontSize = 13.sp)
+                else Text("Pick a time between ${dayAndTime(startMs, zone)} and ${dayAndTime(endMs, zone)}.", color = Danger, fontSize = 13.sp)
             }
         },
         confirmButton = { TextButton(enabled = ok, onClick = { onSplit(atMs) }) { Text("Split") } },

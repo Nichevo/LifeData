@@ -18,6 +18,9 @@ An Android app that records where you go and how you spend your time, automatica
 - **Sleep apart from Home:** with Health Connect connected, Today, Trends and the widgets show time asleep on its own.
 - **Monthly recap:** last month on one page, with a notification on the 1st and a PDF to keep.
 - **Timesheet:** in, out, desk and away for each day at work, as a CSV or PDF.
+- **Tags:** put a person, a project, a holiday or anything else on visits, trips, whole days and trips away, and see the time for each under Trends.
+- **Recently changed:** corrections, merges and deletions from the last 30 days can be undone, under Your data.
+- **Dark mode:** follows your phone, or always light or dark. Maps and widgets change too.
 - **Feed your own apps:** see below. Both ways are off until you turn them on.
 
 ## Install a test build

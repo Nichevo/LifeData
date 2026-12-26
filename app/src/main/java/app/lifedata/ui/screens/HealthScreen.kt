@@ -1,5 +1,9 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.tone
+import app.lifedata.ui.Paper
+import app.lifedata.ui.Good
+import app.lifedata.ui.Less
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -70,11 +74,10 @@ import app.lifedata.ui.rememberReturns
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-private val Good = Color(0xFF1E7B44)
-private val Bad = Color(0xFFB5531A)
-private val Missed = Color(0xFFE9C6BE)
-private val Recorded = Color(0xFF1F9A8A)
-private val Gps = Color(0xFF9DB7EC)
+private val Bad: Color get() = Less
+private val Missed: Color get() = tone(0xFFE9C6BE, 0xFF7A463B)
+private val Recorded: Color get() = Fmt.color(0xFF1F9A8A)
+private val Gps: Color get() = tone(0xFF9DB7EC, 0xFF5B7DBF)
 
 /** One thing recording or your copies depend on. [ok] is null for something you simply haven't set up. */
 private class Check(val title: String, val detail: String, val ok: Boolean?, val action: String = "Fix", val fix: (() -> Unit)? = null)
@@ -163,8 +166,8 @@ private fun Divider() = Box(Modifier.fillMaxWidth().height(1.dp).background(Line
 @Composable
 private fun CheckRow(c: Check, big: Boolean = false) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(22.dp).background(when (c.ok) { true -> Good; false -> Bad; null -> Color(0xFF9AA0A6) }, CircleShape), contentAlignment = Alignment.Center) {
-            Text(when (c.ok) { true -> "✓"; false -> "!"; null -> "–" }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, lineHeight = 13.sp)
+        Box(Modifier.size(22.dp).background(when (c.ok) { true -> Good; false -> Bad; null -> Fmt.color(0xFF9AA0A6) }, CircleShape), contentAlignment = Alignment.Center) {
+            Text(when (c.ok) { true -> "✓"; false -> "!"; null -> "–" }, color = Paper, fontSize = 13.sp, fontWeight = FontWeight.Bold, lineHeight = 13.sp)
         }
         Column(Modifier.weight(1f)) {
             Text(c.title, color = Ink, fontSize = if (big) 17.sp else 15.sp, fontWeight = FontWeight.SemiBold)
@@ -247,8 +250,8 @@ private fun BackupTest(vm: MainViewModel) {
             val ok = r.isSuccess
             Text(
                 r.fold({ "✓ Opened. %,d visits, %,d trips".format(it.visits, it.trips) + (it.lastMs?.let { ms -> ", up to " + Fmt.dayAndClock(ms, vm.zone) } ?: "") + "." }, { "It didn't open: ${it.message ?: it.javaClass.simpleName}" }),
-                Modifier.fillMaxWidth().padding(top = 8.dp).background(if (ok) Color(0xFFE6F2EA) else Color(0xFFFAEBE3), RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
-                color = if (ok) Color(0xFF1E5B35) else Bad, fontSize = 13.sp,
+                Modifier.fillMaxWidth().padding(top = 8.dp).background(if (ok) tone(0xFFE6F2EA, 0xFF1D3527) else tone(0xFFFAEBE3, 0xFF3D2A20), RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
+                color = if (ok) tone(0xFF1E5B35, 0xFFA6E0BA) else Bad, fontSize = 13.sp,
             )
         }
     }

@@ -1,5 +1,6 @@
 package app.lifedata.data
 
+import app.lifedata.core.ChangeWhat
 import app.lifedata.core.Journey
 import app.lifedata.core.RouteRule
 import app.lifedata.core.RouteRules
@@ -37,13 +38,13 @@ suspend fun Repository.routeOffer(trip: TripEntity, was: TravelMode, mode: Trave
 }
 
 /** From now on, trips between two places are always [mode], or judged each time again with null. Trips so far stay as they are. */
-suspend fun Repository.setRouteRule(fromId: Long, toId: Long, mode: TravelMode?) = edit {
+suspend fun Repository.setRouteRule(fromId: Long, toId: Long, mode: TravelMode?) = noted(ChangeWhat.ROUTE) {
     db.routeRules().allNow().filter { RouteRule(fromId, toId, TravelMode.UNKNOWN).covers(it.placeA, it.placeB) }.forEach { db.routeRules().delete(it.id) }
     if (mode != null) db.routeRules().insert(RouteRuleEntity(placeA = fromId, placeB = toId, mode = mode.name))
 }
 
 /** You've said these trips were [mode] too. They're kept like any other correction. */
-suspend fun Repository.setTripModes(ids: List<Long>, mode: TravelMode) = edit {
+suspend fun Repository.setTripModes(ids: List<Long>, mode: TravelMode) = noted(ChangeWhat.TRIP_TYPE) {
     ids.mapNotNull { db.trips().byIdNow(it) }.forEach { t -> db.trips().update(t.copy(mode = mode.name, source = if (t.source == TripEntity.MILEAGE) t.source else "manual")) }
 }
 

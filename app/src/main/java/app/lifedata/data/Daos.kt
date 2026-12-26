@@ -62,6 +62,7 @@ interface PlaceDao {
 
 @Dao
 interface VisitDao {
+    @Query("SELECT * FROM visits WHERE tags IS NOT NULL ORDER BY startMs") fun tagged(): Flow<List<VisitEntity>>
     @Query("SELECT * FROM visits WHERE endMs > :from AND startMs < :to ORDER BY startMs")
     fun between(from: Long, to: Long): Flow<List<VisitEntity>>
     @Query("SELECT * FROM visits WHERE endMs > :from AND startMs < :to ORDER BY startMs")
@@ -158,6 +159,7 @@ interface AwayEditDao {
     @Query("SELECT * FROM away_edits ORDER BY id") fun all(): Flow<List<AwayEditEntity>>
     @Query("SELECT * FROM away_edits WHERE id = :id") suspend fun byIdNow(id: Long): AwayEditEntity?
     @Query("DELETE FROM away_edits WHERE id = :id") suspend fun delete(id: Long)
+    @Query("SELECT * FROM away_edits ORDER BY id") suspend fun allNow(): List<AwayEditEntity>
 }
 
 @Dao
@@ -174,4 +176,31 @@ interface GoalDao {
     @Query("SELECT * FROM goals ORDER BY id") suspend fun allNow(): List<GoalEntity>
     @Insert suspend fun insert(g: GoalEntity): Long
     @Query("DELETE FROM goals WHERE id = :id") suspend fun delete(id: Long)
+}
+
+@Dao
+interface TagDao {
+    @Insert suspend fun insert(t: TagEntity): Long
+    @Update suspend fun update(t: TagEntity)
+    @Query("SELECT * FROM tags ORDER BY name") fun all(): Flow<List<TagEntity>>
+    @Query("SELECT * FROM tags ORDER BY name") suspend fun allNow(): List<TagEntity>
+    @Query("SELECT * FROM tags WHERE id = :id") suspend fun byIdNow(id: Long): TagEntity?
+    @Query("DELETE FROM tags WHERE id = :id") suspend fun delete(id: Long)
+}
+
+@Dao
+interface DayTagsDao {
+    @Insert suspend fun insert(t: DayTagsEntity): Long
+    @Query("SELECT * FROM day_tags ORDER BY day") fun all(): Flow<List<DayTagsEntity>>
+    @Query("SELECT * FROM day_tags ORDER BY day") suspend fun allNow(): List<DayTagsEntity>
+    @Query("DELETE FROM day_tags WHERE id = :id") suspend fun delete(id: Long)
+}
+
+@Dao
+interface ChangeDao {
+    @Insert suspend fun insert(c: ChangeEntity): Long
+    @Update suspend fun update(c: ChangeEntity)
+    @Query("SELECT * FROM changes WHERE atMs >= :fromMs ORDER BY id DESC") fun since(fromMs: Long): Flow<List<ChangeEntity>>
+    @Query("SELECT * FROM changes WHERE atMs >= :fromMs ORDER BY id DESC") suspend fun sinceNow(fromMs: Long): List<ChangeEntity>
+    @Query("DELETE FROM changes WHERE atMs < :ms") suspend fun deleteOlderThan(ms: Long)
 }

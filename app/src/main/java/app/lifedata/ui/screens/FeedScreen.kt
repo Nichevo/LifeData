@@ -1,5 +1,6 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.Tint
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
@@ -41,7 +42,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -98,12 +98,12 @@ fun FeedScreen(vm: MainViewModel, onBack: () -> Unit) {
                         DayFeed.Part.entries.forEach { p ->
                             // Something has to go in it.
                             FilterChip(p in parts, { val next = if (p in parts) parts - p else parts + p; if (next.isNotEmpty()) { parts = next; prefs.parts = next } },
-                                label = { Text(when (p) { DayFeed.Part.MINUTES -> "Time by group"; DayFeed.Part.VISITS -> "Visits"; DayFeed.Part.TRIPS -> "Trips" }) })
+                                label = { Text(when (p) { DayFeed.Part.MINUTES -> "Time by group"; DayFeed.Part.VISITS -> "Visits"; DayFeed.Part.TRIPS -> "Trips"; DayFeed.Part.TAGS -> "Tags" }) })
                         }
                     }
                     Text("/feed/$yesterday.json", Modifier.padding(top = 4.dp), color = Quiet, fontSize = 12.5.sp)
                     SelectionContainer {
-                        Text(example?.trimEnd() ?: "", maxLines = 14, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).background(Color(0xFFF1F1EC), RoundedCornerShape(10.dp)).padding(10.dp), color = Ink, fontSize = 11.5.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace)
+                        Text(example?.trimEnd() ?: "", maxLines = 14, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).background(Tint, RoundedCornerShape(10.dp)).padding(10.dp), color = Ink, fontSize = 11.5.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace)
                     }
                     Text("Times are the clocks where you were. The last seven days are sent again if you correct them. Private places aren't named, and their time is counted as ${DayFeed.PRIVATE}.",
                         Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp)

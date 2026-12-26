@@ -1,5 +1,6 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.More
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
@@ -22,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -91,7 +91,7 @@ private fun Step(n: Int, title: String, body: String, done: Boolean, action: Str
                 Text("$n. $title", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text(body, color = Quiet, fontSize = 13.sp)
             }
-            if (done) Text("Done", color = Color(0xFF1D6FB8), fontWeight = FontWeight.SemiBold)
+            if (done) Text("Done", color = More, fontWeight = FontWeight.SemiBold)
             else OutlinedButton(onClick = onClick, enabled = enabled) { Text(action) }
         }
     }

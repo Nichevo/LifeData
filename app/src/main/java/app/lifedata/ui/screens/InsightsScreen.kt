@@ -1,5 +1,12 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.ui.tone
+import app.lifedata.ui.Paper
+import app.lifedata.ui.Accent
+import app.lifedata.ui.Good
+import app.lifedata.ui.Track
+import app.lifedata.ui.Less
+import app.lifedata.ui.Danger
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,8 +79,8 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
-private val Up = Color(0xFF1E7B44)
-private val Down = Color(0xFFB3261E)
+private val Up: Color get() = Good
+private val Down: Color get() = Danger
 private val timeFmt = DateTimeFormatter.ofPattern("h:mm a")
 private fun t(lt: LocalTime?) = lt?.format(timeFmt)?.lowercase() ?: "–"
 
@@ -192,8 +199,8 @@ private fun Feed(vm: MainViewModel, e: InsightEngine) {
             s.shares.forEach { sh ->
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) {
                     Row { Text(sh.name, Modifier.weight(1f), color = Ink, fontSize = 14.sp); Text("%.0f%%".format(sh.fraction * 100), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
-                    Box(Modifier.fillMaxWidth().height(6.dp).background(Color(0xFFEDEDEA), RoundedCornerShape(3.dp))) {
-                        Box(Modifier.fillMaxWidth(sh.fraction.toFloat()).height(6.dp).background(Color(0xFFC2417A), RoundedCornerShape(3.dp)))
+                    Box(Modifier.fillMaxWidth().height(6.dp).background(Track, RoundedCornerShape(3.dp))) {
+                        Box(Modifier.fillMaxWidth(sh.fraction.toFloat()).height(6.dp).background(Fmt.color(0xFFC2417A), RoundedCornerShape(3.dp)))
                     }
                 }
             }
@@ -242,7 +249,7 @@ private fun RoutineView(vm: MainViewModel, e: InsightEngine, onRoute: (Long, Lon
                     Text(if (h % 3 == 0) LocalTime.of(h, 0).format(DateTimeFormatter.ofPattern("ha")).lowercase() else "", Modifier.width(34.dp), color = Quiet, fontSize = 10.sp)
                     (0..6).forEach { d ->
                         val cat = routine.grid[d][h]
-                        Box(Modifier.weight(1f).height(12.dp).padding(1.dp).background(cat?.let { Fmt.color(tree.byId[it]?.colorArgb ?: 0xFFB5CBEF) } ?: Color(0xFFF3F3F1), RoundedCornerShape(2.dp)))
+                        Box(Modifier.weight(1f).height(12.dp).padding(1.dp).background(cat?.let { Fmt.color(tree.byId[it]?.colorArgb ?: 0xFFB5CBEF) } ?: tone(0xFFF3F3F1, 0xFF26292E), RoundedCornerShape(2.dp)))
                     }
                 }
             }
@@ -328,7 +335,7 @@ private fun HeatView(vm: MainViewModel, entries: List<app.lifedata.core.TimeEntr
     Box(Modifier.fillMaxWidth().height(480.dp).padding(top = 6.dp).clip(RoundedCornerShape(16.dp))) {
         app.lifedata.ui.DayMap(route = emptyList(), pins = emptyList(), modifier = Modifier.fillMaxSize(),
             hexes = list.orEmpty().map { it.corners to heatColor(it.rank) }, fitKey = period)
-        if (list == null) Text("Working it out…", Modifier.align(Alignment.Center).background(Color.White, RoundedCornerShape(8.dp)).padding(8.dp), color = Quiet)
+        if (list == null) Text("Working it out…", Modifier.align(Alignment.Center).background(Paper, RoundedCornerShape(8.dp)).padding(8.dp), color = Quiet)
     }
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Less time ", color = Quiet, fontSize = 11.sp)
@@ -383,7 +390,7 @@ private fun YearView(vm: MainViewModel, e: InsightEngine, onOpenDay: (LocalDate,
     }
     SectionLabel("Time out of home, by month")
     Card {
-        Bars(r.awayByMonth.mapIndexed { i, v -> java.time.Month.of(i + 1).getDisplayName(TextStyle.NARROW, Locale.getDefault()) to v.toDouble() }, Color(0xFF7FA3E3), r.busiestMonth?.minus(1))
+        Bars(r.awayByMonth.mapIndexed { i, v -> java.time.Month.of(i + 1).getDisplayName(TextStyle.NARROW, Locale.getDefault()) to v.toDouble() }, Fmt.color(0xFF7FA3E3), r.busiestMonth?.minus(1))
         r.busiestMonth?.let { Para("${java.time.Month.of(it).getDisplayName(TextStyle.FULL, Locale.getDefault())} was your busiest month out and about.") }
     }
     if (r.firstPlace != null || r.newFavourite != null) {
@@ -443,7 +450,7 @@ private fun AskView(e: InsightEngine) {
         Card {
             Text(a.headline, Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp), color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Para(a.detail)
-            Bars(a.series, Color(0xFF7B5CD6))
+            Bars(a.series, Fmt.color(0xFF7B5CD6))
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -452,6 +459,6 @@ private fun AskView(e: InsightEngine) {
         listOf(
             "How often did I go to the gym this year?", "How much time did I spend at work last month?",
             "Where do I go most on Saturdays?", "How long is my commute?", "When did I last go to the supermarket?",
-        ).forEach { s -> Text(s, Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { run(s) }.padding(horizontal = 14.dp, vertical = 12.dp), color = Color(0xFF1D5FC2), fontSize = 14.sp) }
+        ).forEach { s -> Text(s, Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { run(s) }.padding(horizontal = 14.dp, vertical = 12.dp), color = Accent, fontSize = 14.sp) }
     }
 }

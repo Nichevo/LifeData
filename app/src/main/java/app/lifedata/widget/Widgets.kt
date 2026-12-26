@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,6 +44,7 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import app.lifedata.ui.Fmt
+import app.lifedata.ui.Looks
 import app.lifedata.ui.MainActivity
 import java.time.Instant
 import java.time.ZoneId
@@ -50,13 +52,17 @@ import kotlin.math.abs
 
 // ---- Shared look ---------------------------------------------------------------------------
 
-private val White = ColorProvider(Color.White)
-private val Ink = ColorProvider(Color(0xFF1A1A1A))
-private val Quiet = ColorProvider(Color(0xFF5F6368))
-private val Track = ColorProvider(Color(0xFFEDEDEA))
-private fun c(argb: Long) = ColorProvider(Color(argb.toInt()))
-private val Up = ColorProvider(Color(0xFF1E7B44))
-private val Down = ColorProvider(Color(0xFFB3261E))
+// Drawn once for light or dark, whichever it is now, because the pictures in them can't change by
+// themselves. LifeDataApp draws them again when it changes.
+private fun tone(light: Long, dark: Long) = app.lifedata.ui.tone(light, dark)
+private val White get() = ColorProvider(tone(0xFFFFFFFF, 0xFF1D1F24))
+private val Ink get() = ColorProvider(tone(0xFF1A1A1A, 0xFFECEDEF))
+private val Quiet get() = ColorProvider(tone(0xFF5F6368, 0xFFA3A8B0))
+private val TrackColor get() = tone(0xFFEDEDEA, 0xFF33373D)
+private val Track get() = ColorProvider(TrackColor)
+private fun c(argb: Long) = ColorProvider(Fmt.color(argb))
+private val Up get() = ColorProvider(tone(0xFF1E7B44, 0xFF74D29A))
+private val Down get() = ColorProvider(tone(0xFFB3261E, 0xFFFF9B92))
 
 private fun open(context: Context, screen: String, action: String? = null) = actionStartActivity(MainActivity.intent(context, screen, action))
 
@@ -79,13 +85,13 @@ private fun donut(slices: List<Slice>, px: Int = 240): Bitmap {
     val stroke = px * 0.13f
     val r = RectF(stroke / 2, stroke / 2, px - stroke / 2, px - stroke / 2)
     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = stroke }
-    p.color = 0xFFEDEDEA.toInt(); cv.drawArc(r, 0f, 360f, false, p)
+    p.color = TrackColor.toArgb(); cv.drawArc(r, 0f, 360f, false, p)
     val total = slices.sumOf { it.ms }.toFloat()
     if (total > 0) {
         var a = -90f
         slices.forEach { s ->
             val sweep = s.ms / total * 360f
-            p.color = s.color.toInt(); cv.drawArc(r, a, (sweep - 1.5f).coerceAtLeast(0.5f), false, p); a += sweep
+            p.color = Fmt.color(s.color).toArgb(); cv.drawArc(r, a, (sweep - 1.5f).coerceAtLeast(0.5f), false, p); a += sweep
         }
     }
     return bmp
@@ -113,9 +119,9 @@ private fun dayStrip(segs: List<DaySeg>, nowFrac: Float, w: Int = 900, h: Int = 
     val cv = Canvas(bmp)
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
     val top = 6f; val bottom = h - 6f
-    p.color = 0xFFEDEDEA.toInt(); cv.drawRoundRect(RectF(0f, top, w.toFloat(), bottom), 10f, 10f, p)
-    segs.forEach { sg -> p.color = sg.color.toInt(); cv.drawRect(RectF(sg.from * w, top, (sg.to * w).coerceAtLeast(sg.from * w + 2), bottom), p) }
-    p.color = 0xFF1A1A1A.toInt(); val x = nowFrac * w
+    p.color = TrackColor.toArgb(); cv.drawRoundRect(RectF(0f, top, w.toFloat(), bottom), 10f, 10f, p)
+    segs.forEach { sg -> p.color = Fmt.color(sg.color).toArgb(); cv.drawRect(RectF(sg.from * w, top, (sg.to * w).coerceAtLeast(sg.from * w + 2), bottom), p) }
+    p.color = tone(0xFF1A1A1A, 0xFFFFFFFF).toArgb(); val x = nowFrac * w
     cv.drawRoundRect(RectF((x - 3).coerceAtLeast(0f), 0f, (x + 3).coerceAtMost(w.toFloat()), h.toFloat()), 3f, 3f, p)
     return bmp
 }
@@ -130,9 +136,9 @@ private fun dayBars(hours: List<Float?>, todayIndex: Int, w: Int = 700, h: Int =
     for (i in 0 until 7) {
         val v = hours.getOrNull(i)
         val left = i * slot + (slot - bw) / 2
-        p.color = 0xFFEDEDEA.toInt(); cv.drawRoundRect(RectF(left, 0f, left + bw, h.toFloat()), 8f, 8f, p)
+        p.color = TrackColor.toArgb(); cv.drawRoundRect(RectF(left, 0f, left + bw, h.toFloat()), 8f, 8f, p)
         if (v != null && v > 0) {
-            p.color = (if (i == todayIndex) 0xFF3B6FD8 else 0xFF9DB7EC).toInt()
+            p.color = (if (i == todayIndex) tone(0xFF3B6FD8, 0xFF9DBBFF) else tone(0xFF9DB7EC, 0xFF4F6CA6)).toArgb()
             cv.drawRoundRect(RectF(left, h - (v / max) * h, left + bw, h.toFloat()), 8f, 8f, p)
         }
     }
@@ -255,20 +261,21 @@ class MonthWidget : LifeWidget(DpSize(110.dp, 110.dp)) {
             cells.chunked(7).forEach { week ->
                 Row(GlanceModifier.fillMaxWidth()) {
                     week.forEach { v ->
+                        val dark = Looks.dark
                         val color = when {
                             v == -1f -> 0x00FFFFFFL
-                            v == -2f -> 0xFFF3F3F1
-                            v < 0.25f -> 0xFFDCE6F7
-                            v < 0.5f -> 0xFFB5CBEF
-                            v < 0.75f -> 0xFF7FA3E3
-                            else -> 0xFF3B6FD8
+                            v == -2f -> if (dark) 0xFF26292E else 0xFFF3F3F1
+                            v < 0.25f -> if (dark) 0xFF2B3650 else 0xFFDCE6F7
+                            v < 0.5f -> if (dark) 0xFF3F5687 else 0xFFB5CBEF
+                            v < 0.75f -> if (dark) 0xFF6284CC else 0xFF7FA3E3
+                            else -> if (dark) 0xFF9DBBFF else 0xFF3B6FD8
                         }
-                        Box(GlanceModifier.size(13.dp).padding(1.dp)) { Box(GlanceModifier.fillMaxSize().background(c(color)).cornerRadius(2.dp)) {} }
+                        Box(GlanceModifier.size(13.dp).padding(1.dp)) { Box(GlanceModifier.fillMaxSize().background(ColorProvider(Color(color.toInt()))).cornerRadius(2.dp)) {} }
                     }
                 }
             }
             Spacer(GlanceModifier.defaultWeight())
-            Text("Darker = more time out", style = TextStyle(color = Quiet, fontSize = 10.sp))
+            Text(if (Looks.dark) "Brighter = more time out" else "Darker = more time out", style = TextStyle(color = Quiet, fontSize = 10.sp))
         }
     }
 }

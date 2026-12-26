@@ -9,6 +9,7 @@ import app.lifedata.core.JourneyMark
 import app.lifedata.core.JourneyStay
 import app.lifedata.core.Journeys
 import app.lifedata.core.Span
+import app.lifedata.core.TagIds
 import app.lifedata.core.TravelMode
 
 /** Hands what's saved to the parts of core that work out journeys and trips away. */
@@ -37,5 +38,5 @@ object Derived {
         AwayPlace(it.id, it.name, it.city, it.country, it.lat, it.lon, isHome = it.categoryId?.let { c -> tree.isWithin(c, CategoryTree.HOME_ID) } == true)
     }
 
-    fun AwayEditEntity.toCore() = AwayEdit(id, Span(startMs, endMs), name, hidden, dates)
+    fun AwayEditEntity.toCore() = AwayEdit(id, Span(startMs, endMs), name, hidden, dates, TagIds.decode(tags))
 }

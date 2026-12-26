@@ -1,5 +1,8 @@
 package app.lifedata.ui.screens
 
+import app.lifedata.data.tagAway
+import app.lifedata.ui.TagChips
+import app.lifedata.ui.tone
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -42,7 +45,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -140,9 +142,9 @@ private fun AwayRow(t: TripAway, distanceM: Double, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 9.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
 ) {
-    Column(Modifier.size(48.dp).background(Color(0xFFDFE7FA), RoundedCornerShape(12.dp)), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("${t.nights}", color = Color(0xFF274F9E), fontSize = 18.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold)
-        Text(if (t.nights == 1) "night" else "nights", color = Color(0xFF274F9E), fontSize = 11.sp, lineHeight = 12.sp)
+    Column(Modifier.size(48.dp).background(tone(0xFFDFE7FA, 0xFF2A3A5E), RoundedCornerShape(12.dp)), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("${t.nights}", color = tone(0xFF274F9E, 0xFFB5CAFB), fontSize = 18.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold)
+        Text(if (t.nights == 1) "night" else "nights", color = tone(0xFF274F9E, 0xFFB5CAFB), fontSize = 11.sp, lineHeight = 12.sp)
     }
     Column(Modifier.weight(1f)) {
         Text(t.name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -209,6 +211,7 @@ fun AwayScreen(vm: MainViewModel, moment: Long, onDay: (LocalDate) -> Unit, onBa
             }
             Text((if (trip.ongoing) "Since " + DateTimeFormatter.ofPattern("d MMMM yyyy").format(trip.start) else dates(trip.start, trip.end, year = true)) + " · " + count(trip.nights, "night") + if (trip.ongoing) " so far" else "",
                 color = Quiet, fontSize = 13.sp)
+            TagChips(vm, trip.edit?.tags.orEmpty(), modifier = Modifier.padding(top = 8.dp)) { id, add -> vm.repo.tagAway(trip, id, add) }
             DayMap(
                 route = emptyList(), routes = routes,
                 pins = towns.map { MapPin(it.lat, it.lon, color(it.label), label = it.label) },
