@@ -53,13 +53,18 @@ fun Rollups.barsAround(mine: List<TimeEntry>, date: LocalDate, today: LocalDate,
 
 /** Week, Month, Year (and Day, where that's what was opened). */
 @Composable
-fun PeriodPicker(period: Period, options: List<Period> = listOf(Period.WEEK, Period.MONTH, Period.YEAR), onPick: (Period) -> Unit) {
+fun PeriodPicker(
+    /** Null when it's [extra] that's picked. */ period: Period?,
+    options: List<Period> = listOf(Period.WEEK, Period.MONTH, Period.YEAR), /** Another choice at the end. */ extra: String? = null, onExtra: () -> Unit = {}, onPick: (Period) -> Unit,
+) {
+    val count = options.size + if (extra != null) 1 else 0
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         options.forEachIndexed { i, p ->
-            SegmentedButton(selected = period == p, onClick = { onPick(p) }, shape = SegmentedButtonDefaults.itemShape(i, options.size)) {
+            SegmentedButton(selected = period == p, onClick = { onPick(p) }, shape = SegmentedButtonDefaults.itemShape(i, count)) {
                 Text(p.name.lowercase().replaceFirstChar { it.uppercase() })
             }
         }
+        if (extra != null) SegmentedButton(selected = period == null, onClick = onExtra, shape = SegmentedButtonDefaults.itemShape(options.size, count), icon = {}) { Text(extra, fontSize = 13.sp, maxLines = 1) }
     }
 }
 

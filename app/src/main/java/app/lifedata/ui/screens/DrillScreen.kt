@@ -56,6 +56,7 @@ fun DrillScreen(
     val rollups by vm.rollups.collectAsState()
     val tree by vm.tree.collectAsState()
     val places by vm.places.collectAsState()
+    val sleepApart = vm.shownTime.collectAsState().value.asleep.isNotEmpty()
     val opened = Period.valueOf(periodName)
     var period by rememberSaveable { mutableStateOf(opened) }
     var day by rememberSaveable { mutableLongStateOf(epochDay) }
@@ -93,7 +94,7 @@ fun DrillScreen(
                     Text("${if (names.isCurrent) names.ago else names.title}: ${Fmt.duration(drill.totalMs)}", Modifier.weight(1f), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     was?.let { Text(Fmt.delta(it.deltaMs), color = if (it.deltaMs >= 0) Color(0xFF1D6FB8) else Color(0xFFB5531A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
                 }
-                Text("Compared with ${names.comparedWith}", color = Quiet, fontSize = 12.sp)
+                Text("Compared with ${names.comparedWith}." + if (sleepApart && categoryId == app.lifedata.core.CategoryTree.HOME_ID) " Time asleep is included here." else "", color = Quiet, fontSize = 12.sp)
             }
         }
 

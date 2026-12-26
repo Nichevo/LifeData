@@ -25,7 +25,7 @@ class LifeDataApp : Application() {
             NotificationChannel(CHANNEL_TRACKING, getString(R.string.channel_tracking), NotificationManager.IMPORTANCE_MIN)
         )
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL_SUMMARY, "Weekly summary", NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(CHANNEL_SUMMARY, "Weekly summary and monthly recap", NotificationManager.IMPORTANCE_DEFAULT)
         )
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_ALERTS, "Recording has stopped", NotificationManager.IMPORTANCE_DEFAULT)

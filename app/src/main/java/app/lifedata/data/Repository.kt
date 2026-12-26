@@ -505,6 +505,7 @@ class Repository(val db: AppDatabase) {
         db.trips().deleteStartingBetween(fromMs, toMs)
         db.points().deleteBetween(fromMs, toMs)
         db.activities().deleteBetween(fromMs, toMs)
+        db.sleeps().deleteBetween(fromMs, toMs)
         db.journeyMarks().allNow().filter { it.endMs > fromMs && it.startMs < toMs }.forEach { db.journeyMarks().delete(it.id) }
         db.removed().insertAll(listOf(RemovedEntity(startMs = day.startMs, endMs = day.endMs)))
     }

@@ -220,6 +220,7 @@ class DropboxSync(private val context: Context) {
         prefs.backupPassphrase = passphrase
         prefs.backupLinked = backup.current
         Upgrades.again(context)
+        app.lifedata.connect.SleepSync.forget(context)
         return "Restored. LifeData will now close; open it again."
     }
 
@@ -230,6 +231,7 @@ class DropboxSync(private val context: Context) {
         RestoreFiles.stageUndo(context.getDatabasePath(AppDatabase.NAME))
         prefs.backupLinked = false
         Upgrades.again(context)
+        app.lifedata.connect.SleepSync.forget(context)
         return "Going back to what was here before. LifeData will now close; open it again."
     }
 

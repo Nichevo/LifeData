@@ -5,6 +5,8 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.lifedata.LifeDataApp
+import app.lifedata.connect.SleepSync
+import app.lifedata.core.Asleep
 import app.lifedata.core.CategoryTree
 import app.lifedata.core.Journey
 import app.lifedata.core.Journeys
@@ -20,6 +22,7 @@ import app.lifedata.data.Gap
 import app.lifedata.data.LookList
 import app.lifedata.data.PlaceEntity
 import app.lifedata.data.Repository
+import app.lifedata.data.ShownTime
 import app.lifedata.data.TimeSpent
 import app.lifedata.data.TripEntity
 import app.lifedata.data.VisitEntity
@@ -42,6 +45,7 @@ import kotlinx.coroutines.delay
 import app.lifedata.tracking.Pausing
 import app.lifedata.tracking.TrackingPrefs
 import app.lifedata.tracking.TrackingService
+import app.lifedata.widget.WidgetUpdater
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,6 +88,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val rollups: StateFlow<Rollups> = combine(tree, days) { t, d -> Rollups(t, d) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, Rollups(CategoryTree(CategoryTree.DEFAULTS), LocalDays(zone)))
+
+    /** Whether Today, Trends and the widgets show sleep apart from Home. */
+    val sleepApart = MutableStateFlow(SleepSync.apart(app))
+    val asleep: StateFlow<List<Asleep>> = app.db.sleeps().all().map { list -> list.map { it.toCore() } }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    fun setSleepApart(on: Boolean) {
+        SleepSync.setApart(app, on); sleepApart.value = on
+        io { SleepSync.run(app); WidgetUpdater.updateAll(app) }
+    }
+    fun syncSleep() = io { if (SleepSync.run(app)) WidgetUpdater.updateAll(app) }
+
+    /** [entries] and [rollups] as Today and Trends show them. */
+    val shownTime: StateFlow<ShownTime> = combine(entries, rollups, tree, asleep, sleepApart) { e, r, t, a, apart -> ShownTime(e, r, t, if (apart) a else emptyList()) }
+        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, ShownTime(emptyList(), rollups.value, tree.value, emptyList()))
 
     /** App lock. Kept here, or turning the phone would lock it again. */
     val unlocked = MutableStateFlow(false)

@@ -64,6 +64,7 @@ import app.lifedata.tracking.TrackingService
 
 class MainActivity : FragmentActivity() {
     private val vm: MainViewModel by viewModels()
+    private var sleepLookedMs = 0L
 
     override fun onResume() {
         super.onResume()
@@ -75,6 +76,7 @@ class MainActivity : FragmentActivity() {
         // Re-lock after 2 minutes in the background.
         if (vm.leftAtMs > 0 && SystemClock.elapsedRealtime() - vm.leftAtMs > 120_000) vm.unlocked.value = false
         if (!vm.unlocked.value) askUnlock()
+        if (System.currentTimeMillis() - sleepLookedMs > 600_000) { sleepLookedMs = System.currentTimeMillis(); vm.syncSleep() }
         // Pick up new car trips from the mileage app whenever LifeData is opened.
         val prefs = SyncPrefs(this)
         if (System.currentTimeMillis() - prefs.mileageLastMs > 120_000 && app.lifedata.sync.DropboxSync(this).isConnected) {
@@ -190,7 +192,11 @@ class MainActivity : FragmentActivity() {
                         composable("insights") { app.lifedata.ui.screens.InsightsScreen(vm, onOpenDay = { d, timeline ->
                             vm.day.value = d
                             nav.navigate(if (timeline) "timeline" else "today") { popUpTo("today"); launchSingleTop = true }
-                        }, onNeedsALook = { nav.navigate("insights/look") }, onRoute = { f, t -> nav.navigate("insights/route/$f/$t") }, onAway = { nav.navigate("insights/away/$it") }) }
+                        }, onNeedsALook = { nav.navigate("insights/look") }, onRoute = { f, t -> nav.navigate("insights/route/$f/$t") }, onAway = { nav.navigate("insights/away/$it") }, onMonth = { nav.navigate("insights/month/$it") }) }
+                        composable("insights/month/{month}", arguments = listOf(navArgument("month") { type = NavType.StringType })) { e ->
+                            app.lifedata.ui.screens.RecapScreen(vm, java.time.YearMonth.parse(e.arguments!!.getString("month")),
+                                onPlace = { nav.navigate("place/$it") }, onTrip = { s, t -> nav.navigate("trip/$s/$t") }, onBack = { nav.popBackStack() })
+                        }
                         composable("insights/away/{moment}", arguments = listOf(navArgument("moment") { type = NavType.LongType })) { e ->
                             app.lifedata.ui.screens.AwayScreen(vm, e.arguments!!.getLong("moment"), onDay = { d ->
                                 vm.day.value = d
@@ -243,7 +249,11 @@ class MainActivity : FragmentActivity() {
                         }
                         composable("place/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                             PlaceScreen(vm, e.arguments!!.getLong("id"), onBack = { nav.popBackStack() }, onDrawArea = { nav.navigate("area/$it") },
-                                onZone = { id, z -> nav.navigate("zone/$id" + (z?.let { "?name=" + android.net.Uri.encode(it) } ?: "")) })
+                                onZone = { id, z -> nav.navigate("zone/$id" + (z?.let { "?name=" + android.net.Uri.encode(it) } ?: "")) }, onTimesheet = { nav.navigate("place/${e.arguments!!.getLong("id")}/timesheet") })
+                        }
+                        composable("place/{id}/timesheet", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                            val id = e.arguments!!.getLong("id")
+                            app.lifedata.ui.screens.TimesheetScreen(vm, id, onZone = { nav.navigate("zone/$id") }, onBack = { nav.popBackStack() })
                         }
                         composable("area/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                             app.lifedata.ui.screens.AreaScreen(vm, e.arguments!!.getLong("id"), onBack = { nav.popBackStack() })
@@ -262,7 +272,7 @@ class MainActivity : FragmentActivity() {
                         vm.asked.value = null
                         if (nav.currentDestination?.route == "setup") return@LaunchedEffect
                         vm.day.value = java.time.LocalDate.now()
-                        nav.navigate(if (a.screen in setOf("trends", "timeline", "data")) a.screen else "today") { popUpTo("today"); launchSingleTop = true }
+                        nav.navigate(if (a.screen in setOf("trends", "timeline", "data") || a.screen.startsWith("insights/month/")) a.screen else "today") { popUpTo("today"); launchSingleTop = true }
                         vm.visitAction.value = a.visitAction
                     }
                 }

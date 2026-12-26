@@ -22,6 +22,22 @@ import kotlin.test.assertEquals
 class UpgradeTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
 
+    /** Takes out what version 14 added: time asleep. */
+    private fun withoutVersion14(old: SQLiteDatabase) = old.execSQL("DROP TABLE sleeps")
+
+    @Test fun `version 13 data opens with nothing asleep yet`() = runBlocking {
+        val name = "upgrade13.db"
+        AppDatabase.open(context, name).apply { visits().insertAll(listOf(VisitEntity(1, 10, 20, 5))); close() }
+        SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
+            withoutVersion14(old)
+            old.version = 13
+        }
+        val db = AppDatabase.open(context, name)
+        assertEquals(listOf(VisitEntity(1, 10, 20, 5)), db.visits().allNow())
+        assertEquals(emptyList(), db.sleeps().allNow())
+        db.close()
+    }
+
     /** Takes out what version 13 added: rules for routes, pauses, and what's remembered about groups you change. */
     private fun withoutVersion13(old: SQLiteDatabase) {
         old.execSQL("DROP TABLE route_rules")
@@ -38,7 +54,7 @@ class UpgradeTest {
         val name = "upgrade12.db"
         AppDatabase.open(context, name).apply { visits().allNow(); close() }
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
-            withoutVersion13(old)
+            withoutVersion14(old); withoutVersion13(old)
             old.version = 12
         }
         val db = AppDatabase.open(context, name)
@@ -56,7 +72,7 @@ class UpgradeTest {
         val trip = TripEntity(7, 100, 200, 1500.0, "WALKING", "manual", title = "Lunch")
         AppDatabase.open(context, name).apply { trips().insertAll(listOf(trip)); close() }
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
-            withoutVersion13(old); withoutVersion12(old)
+            withoutVersion14(old); withoutVersion13(old); withoutVersion12(old)
             old.version = 11
         }
         val db = AppDatabase.open(context, name)
@@ -82,7 +98,7 @@ class UpgradeTest {
         val name = "upgrade10.db"
         AppDatabase.open(context, name).apply { visits().allNow(); close() }
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
-            withoutVersion13(old); withoutVersion12(old); withoutVersion11(old)
+            withoutVersion14(old); withoutVersion13(old); withoutVersion12(old); withoutVersion11(old)
             old.version = 10
         }
         val db = AppDatabase.open(context, name)
@@ -107,7 +123,7 @@ class UpgradeTest {
         val name = "upgrade9.db"
         AppDatabase.open(context, name).apply { visits().allNow(); close() }
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
-            withoutVersion13(old); withoutVersion12(old); withoutVersion11(old); withoutVersion10(old)
+            withoutVersion14(old); withoutVersion13(old); withoutVersion12(old); withoutVersion11(old); withoutVersion10(old)
             old.version = 9
         }
         val db = AppDatabase.open(context, name)
@@ -124,7 +140,7 @@ class UpgradeTest {
         AppDatabase.open(context, name).apply { visits().allNow(); close() }
         // Put the tables back to how version 8 had them.
         SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
-            withoutVersion13(old); withoutVersion12(old); withoutVersion11(old); withoutVersion10(old)
+            withoutVersion14(old); withoutVersion13(old); withoutVersion12(old); withoutVersion11(old); withoutVersion10(old)
             old.execSQL("DROP TABLE removed")
             old.execSQL("DROP TABLE visits")
             old.execSQL("CREATE TABLE visits (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, startMs INTEGER NOT NULL, endMs INTEGER NOT NULL, placeId INTEGER NOT NULL, categoryOverrideId INTEGER, source TEXT NOT NULL, locked INTEGER NOT NULL, note TEXT)")

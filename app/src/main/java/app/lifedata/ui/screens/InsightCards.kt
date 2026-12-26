@@ -87,6 +87,7 @@ fun GoalsCard(vm: MainViewModel) {
     var adding by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var summaryOn by remember { mutableStateOf(SummaryWorker.enabled(context)) }
+    var recapOn by remember { mutableStateOf(SummaryWorker.recapEnabled(context)) }
 
     SectionLabel("Goals this week")
     Card {
@@ -118,6 +119,13 @@ fun GoalsCard(vm: MainViewModel) {
                 Text("A notification on Sunday evening with your week, goals and travel", color = Quiet, fontSize = 12.5.sp)
             }
             Switch(summaryOn, { summaryOn = it; SummaryWorker.setEnabled(context, it) })
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Monthly recap", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("A notification on the 1st, with last month to look through", color = Quiet, fontSize = 12.5.sp)
+            }
+            Switch(recapOn, { recapOn = it; SummaryWorker.setRecapEnabled(context, it) })
         }
     }
     if (adding) AddGoalDialog(vm, onDone = { adding = false })

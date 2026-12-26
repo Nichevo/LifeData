@@ -11,10 +11,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ExerciseSessionRecord
@@ -36,9 +41,12 @@ import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import app.lifedata.core.DayGlance
+import app.lifedata.core.Sleep
+import app.lifedata.core.Span
 import app.lifedata.ui.Card
 import app.lifedata.ui.Fmt
 import app.lifedata.ui.Ink
+import app.lifedata.ui.MainViewModel
 import app.lifedata.ui.Quiet
 import app.lifedata.ui.SectionLabel
 import kotlinx.coroutines.Dispatchers
@@ -68,15 +76,41 @@ object HealthData {
 
     /** Time asleep in the sleeps you woke from between the two times, leaving out time awake in bed. */
     suspend fun sleepMs(context: Context, startMs: Long, endMs: Long): Long? = runCatching {
-        val awake = setOf(SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED)
         val sleeps = HealthConnectClient.getOrCreate(context).readRecords(
             ReadRecordsRequest(SleepSessionRecord::class, TimeRangeFilter.between(Instant.ofEpochMilli(startMs - 18 * 3_600_000L), Instant.ofEpochMilli(endMs)))
         ).records.filter { it.endTime.toEpochMilli() in startMs until endMs }
-        DayGlance.unionMs(sleeps.flatMap { s ->
-            if (s.stages.isEmpty()) listOf(s.startTime.toEpochMilli() to s.endTime.toEpochMilli())
-            else s.stages.filter { it.stage !in awake }.map { it.startTime.toEpochMilli() to it.endTime.toEpochMilli() }
-        }).takeIf { it > 0 }
+        DayGlance.unionMs(sleeps.flatMap { asleep(it) }.map { it.startMs to it.endMs }).takeIf { it > 0 }
     }.getOrNull()
+
+    /** Reads further back than 30 days, and while LifeData is closed. Not every phone's Health Connect can. */
+    fun sleepExtras(context: Context): Set<String> = runCatching {
+        val features = HealthConnectClient.getOrCreate(context).features
+        buildSet {
+            if (features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_HISTORY) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE) add(HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY)
+            if (features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE) add(HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND)
+        }
+    }.getOrDefault(emptySet())
+
+    suspend fun allows(context: Context, permission: String): Boolean = available(context) &&
+        runCatching { permission in HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions() }.getOrDefault(false)
+
+    /** Every sleep that began between the two times. Throws if it can't be read. */
+    suspend fun sleeps(context: Context, startMs: Long, endMs: Long): List<Sleep.Session> {
+        val out = mutableListOf<Sleep.Session>()
+        var page: String? = null
+        do {
+            val r = HealthConnectClient.getOrCreate(context).readRecords(
+                ReadRecordsRequest(SleepSessionRecord::class, TimeRangeFilter.between(Instant.ofEpochMilli(startMs), Instant.ofEpochMilli(endMs)), pageToken = page))
+            r.records.mapTo(out) { Sleep.Session(Span(it.startTime.toEpochMilli(), it.endTime.toEpochMilli()), asleep(it)) }
+            page = r.pageToken
+        } while (!page.isNullOrEmpty())
+        return out
+    }
+
+    private val awake = setOf(SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED)
+    private fun asleep(s: SleepSessionRecord): List<Span> =
+        if (s.stages.isEmpty()) listOf(Span(s.startTime.toEpochMilli(), s.endTime.toEpochMilli()))
+        else s.stages.filter { it.stage !in awake }.map { Span(it.startTime.toEpochMilli(), it.endTime.toEpochMilli()) }
 
     suspend fun steps(context: Context, startMs: Long, endMs: Long): Long? = runCatching {
         val r = HealthConnectClient.getOrCreate(context).aggregate(
@@ -169,14 +203,18 @@ fun DayHappenings(startMs: Long, endMs: Long) {
 
 /** On Your data: connect Health Connect and the calendar. */
 @Composable
-fun ConnectionsSection() {
+fun ConnectionsSection(vm: MainViewModel) {
     val context = LocalContext.current
+    val apart by vm.sleepApart.collectAsState()
+    val asleep by vm.asleep.collectAsState()
+    var extrasOk by remember { mutableStateOf(true) }
     var hcOk by remember { mutableStateOf(false) }
     var calOk by remember { mutableStateOf(CalendarData.allowed(context)) }
     var sleepOk by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { hcOk = HealthData.granted(context); sleepOk = HealthData.sleepGranted(context) }
+    LaunchedEffect(Unit) { hcOk = HealthData.granted(context); sleepOk = HealthData.sleepGranted(context); extrasOk = HealthData.sleepExtras(context).all { HealthData.allows(context, it) } }
     val hcAsk = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) {
         hcOk = hcOk || it.containsAll(HealthData.permissions); sleepOk = sleepOk || HealthData.sleepPermission in it
+        extrasOk = extrasOk || it.containsAll(HealthData.sleepExtras(context)); vm.syncSleep()
     }
     val calAsk = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { calOk = it }
 
@@ -194,7 +232,18 @@ fun ConnectionsSection() {
                     }, color = Quiet, fontSize = 12.5.sp,
                 )
             }
-            if (HealthData.available(context) && !(hcOk && sleepOk)) OutlinedButton(onClick = { hcAsk.launch(HealthData.permissions + HealthData.sleepPermission) }) { Text(if (hcOk) "Add sleep" else "Connect") }
+            if (HealthData.available(context) && !(hcOk && sleepOk)) OutlinedButton(onClick = { hcAsk.launch(HealthData.permissions + HealthData.sleepPermission + HealthData.sleepExtras(context)) }) { Text(if (hcOk) "Add sleep" else "Connect") }
+        }
+        if (sleepOk) Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Show sleep apart from Home", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("On Today, Trends and the widgets. Nights with no sleep recorded stay as they are." +
+                        (asleep.firstOrNull()?.takeIf { apart }?.let { " Sleep is known from ${Fmt.date(it.wokeMs, ZoneId.systemDefault())}." } ?: ""), color = Quiet, fontSize = 12.5.sp)
+                }
+                Switch(apart, { vm.setSleepApart(it) })
+            }
+            if (apart && !extrasOk) TextButton(onClick = { hcAsk.launch(HealthData.sleepExtras(context)) }, contentPadding = PaddingValues(0.dp)) { Text("Allow older nights, and updates while LifeData is closed") }
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

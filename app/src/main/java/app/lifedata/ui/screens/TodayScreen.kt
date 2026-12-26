@@ -24,7 +24,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lifedata.core.CategoryTree
 import app.lifedata.core.Period
+import app.lifedata.core.Sleep
 import app.lifedata.ui.Card
 import app.lifedata.ui.Donut
 import app.lifedata.ui.Fmt
@@ -38,14 +40,14 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun TodayScreen(vm: MainViewModel, onCategory: (Long) -> Unit, onPlace: (Long) -> Unit) {
     val day by vm.day.collectAsState()
-    val entries by vm.entries.collectAsState()
-    val rollups by vm.rollups.collectAsState()
+    val time by vm.shownTime.collectAsState()
     val visits by vm.dayVisits.collectAsState()
     val trips by vm.dayTrips.collectAsState()
     val places by vm.places.collectAsState()
     val isToday = day == LocalDate.now(vm.zone)
     val now = System.currentTimeMillis()
-    val totals = rollups.totals(entries, day, Period.DAY, upToMs = if (isToday) now else null).filter { it.ms > 0 }
+    val totals = time.rollups.totals(time.entries, day, Period.DAY, upToMs = if (isToday) now else null).filter { it.ms > 0 }
+    val sleptMs = totals.firstOrNull { it.category.id == Sleep.ID }?.ms ?: 0
     val dayTotal = totals.sumOf { it.ms }.coerceAtLeast(1)
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -76,7 +78,15 @@ fun TodayScreen(vm: MainViewModel, onCategory: (Long) -> Unit, onPlace: (Long) -
             }
             totals.forEach { t ->
                 TotalRow(Fmt.color(t.category.colorArgb), t.category.name, Fmt.duration(t.ms),
-                    "${t.ms * 100 / dayTotal}%", onClick = { onCategory(t.category.id) })
+                    "${t.ms * 100 / dayTotal}%",
+                    detail = when {
+                        t.category.id == Sleep.ID -> Sleep.edges(time.asleep, time.rollups.days, day).let { (woke, slept) ->
+                            listOfNotNull(woke?.let { "to " + Fmt.clock(it, vm.zoneAt(it)) }, slept?.let { "from " + Fmt.clock(it, vm.zoneAt(it)) }).joinToString(", ").replaceFirstChar { it.uppercase() }.ifEmpty { null }
+                        }
+                        sleptMs > 0 && t.category.id == CategoryTree.HOME_ID -> "Awake at home. With sleep, ${Fmt.duration(t.ms + sleptMs)}"
+                        else -> null
+                    },
+                    onClick = if (t.category.id == Sleep.ID) null else ({ onCategory(t.category.id) }))
             }
         }
         app.lifedata.connect.DayHappenings(vm.startOf(day), minOf(vm.startOf(day.plusDays(1)), now))

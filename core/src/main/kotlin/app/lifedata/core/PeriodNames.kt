@@ -3,6 +3,18 @@ package app.lifedata.core
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
+/** Any run of days: "1 to 26 December 2026", "28 November to 3 December 2026", "5 December 2026" */
+fun PeriodRange.words(): String {
+    val last = endExclusive.minusDays(1)
+    fun fmt(d: java.time.LocalDate, p: String) = d.format(DateTimeFormatter.ofPattern(p))
+    return when {
+        last <= start -> fmt(start, "d MMMM yyyy")
+        start.year != last.year -> fmt(start, "d MMMM yyyy") + " to " + fmt(last, "d MMMM yyyy")
+        start.month != last.month -> fmt(start, "d MMMM") + " to " + fmt(last, "d MMMM yyyy")
+        else -> "${start.dayOfMonth} to " + fmt(last, "d MMMM yyyy")
+    }
+}
+
 /** What to call a day, week, month or year on screen, whichever one is being looked at. */
 class PeriodNames(val period: Period, private val range: PeriodRange, private val current: PeriodRange) {
     private fun fmt(pattern: String) = range.start.format(DateTimeFormatter.ofPattern(pattern))

@@ -58,7 +58,7 @@ import java.time.Instant
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea: (Long) -> Unit = {}, onZone: (Long, String?) -> Unit = { _, _ -> }) {
+fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea: (Long) -> Unit = {}, onZone: (Long, String?) -> Unit = { _, _ -> }, onTimesheet: () -> Unit = {}) {
     val places by vm.places.collectAsState()
     val tree by vm.tree.collectAsState()
     val place = places.firstOrNull { it.id == placeId }
@@ -93,6 +93,9 @@ fun PlaceScreen(vm: MainViewModel, placeId: Long, onBack: () -> Unit, onDrawArea
                 Text(if (place.area == null) "Draw a border around this place" else "Edit the border")
             }
             if (place.area != null) SiteSection(vm, place, visits, onZone)
+            if (place.area != null || place.categoryId?.let { tree.isWithin(it, app.lifedata.core.CategoryTree.WORK_ID) } == true) {
+                OutlinedButton(onClick = onTimesheet, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Timesheet: in, out and hours for each day") }
+            }
             place.osmType?.takeIf { it != "none" }?.let { Text(it.replace("/", " · ").replace('_', ' '), Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp) }
             OutlinedTextField(
                 name, { name = it }, label = { Text("Name") }, singleLine = true,

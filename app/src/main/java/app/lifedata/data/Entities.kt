@@ -120,6 +120,12 @@ data class OutageEntity(
 @Entity(tableName = "route_rules")
 data class RouteRuleEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val placeA: Long, val placeB: Long, val mode: String)
 
+/** Time asleep without a break, from Health Connect, which forgets it sooner than LifeData does. See app.lifedata.core.Asleep. */
+@Entity(tableName = "sleeps", indices = [Index("wokeMs")])
+data class SleepEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val startMs: Long, val endMs: Long, val wokeMs: Long) {
+    fun toCore() = app.lifedata.core.Asleep(startMs, endMs, wokeMs)
+}
+
 /** GPS was on. Kept for a few weeks, to show how hard recording is on the battery. */
 @Entity(tableName = "gps_on", indices = [Index("startMs")])
 data class GpsOnEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val startMs: Long, val endMs: Long)

@@ -128,6 +128,14 @@ interface RouteRuleDao {
 }
 
 @Dao
+interface SleepDao {
+    @Query("SELECT * FROM sleeps ORDER BY startMs") fun all(): Flow<List<SleepEntity>>
+    @Query("SELECT * FROM sleeps ORDER BY startMs") suspend fun allNow(): List<SleepEntity>
+    @Insert suspend fun insertAll(s: List<SleepEntity>)
+    @Query("DELETE FROM sleeps WHERE wokeMs >= :from AND wokeMs < :to") suspend fun deleteBetween(from: Long, to: Long)
+}
+
+@Dao
 interface GpsOnDao {
     @Insert suspend fun insert(g: GpsOnEntity)
     @Query("SELECT * FROM gps_on WHERE endMs > :from ORDER BY startMs") suspend fun since(from: Long): List<GpsOnEntity>
