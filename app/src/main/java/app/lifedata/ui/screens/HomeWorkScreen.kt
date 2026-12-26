@@ -23,7 +23,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -43,10 +43,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lifedata.core.Early
 import app.lifedata.core.HomeWork
 import app.lifedata.core.HomeWorkDay
+import app.lifedata.core.LocalDays
+import app.lifedata.core.Span
 import app.lifedata.core.WorkHours
 import app.lifedata.ui.Accent
 import app.lifedata.ui.Card
@@ -81,6 +85,7 @@ fun HomeWorkScreen(vm: MainViewModel, onBack: () -> Unit) {
     val said by vm.homeWork.collectAsState()
     val days by vm.days.collectAsState()
     val counted by vm.counted.collectAsState()
+    val worked by vm.worked.collectAsState()
     val today = LocalDate.now(vm.zone)
     var editing by remember { mutableStateOf(false) }
     var changing by remember { mutableStateOf<HomeWorkDay?>(null) }
@@ -92,11 +97,15 @@ fun HomeWorkScreen(vm: MainViewModel, onBack: () -> Unit) {
     val entries by vm.repo.timeEntries.collectAsState(initial = emptyList())
     val asleep by vm.asleep.collectAsState()
     val tree by vm.tree.collectAsState()
-    val open by produceState<List<HomeWork.Suggestion>?>(null, entries, asleep, usual, said, today, days, tree) {
-        value = withContext(Dispatchers.Default) { HomeWork.unanswered(entries, asleep, usual, said.map { it.date }.toSet(), today, days, tree) }
+    val open by produceState<List<HomeWork.Suggestion>?>(null, entries, asleep, usual, worked, today, days, tree) {
+        value = withContext(Dispatchers.Default) { HomeWork.unanswered(entries, asleep, usual, worked.known(days), today, days, tree) }
     }
     val marked = remember(said) { said.filter { it.worked }.map { it.toCore() }.sortedByDescending { it.date } }
-    val ms = remember(counted) { HomeWork.byDay(counted.entries, counted.rollups.days).mapValues { (_, v) -> v.sumOf { it.ms } } }
+    val home = remember(counted) { HomeWork.byDay(counted.entries, counted.rollups.days) }
+    // Days from EARLY show when you started and finished at home.
+    val listed = remember(marked, home, worked) {
+        (marked.map { it to false } + home.filterKeys { it !in worked.answered }.map { (d, v) -> dayOf(d, v, days) to true }).sortedByDescending { it.first.date }
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         TextButton(onClick = onBack, modifier = Modifier.padding(top = 8.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null); Text(" Back") }
@@ -117,7 +126,7 @@ fun HomeWorkScreen(vm: MainViewModel, onBack: () -> Unit) {
             Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Ask me on days I’m at home", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text("A notification in the morning, and another if you come home from work with an hour or more to go", color = Quiet, fontSize = 12.5.sp)
+                    Text(if (vm.early.collectAsState().value.connected) "Not needed while your hours come from EARLY" else "A notification in the morning, and another if you come home from work with an hour or more to go", color = Quiet, fontSize = 12.5.sp)
                 }
                 Switch(ask, { vm.setAskHomeWork(it) })
             }
@@ -154,20 +163,22 @@ fun HomeWorkScreen(vm: MainViewModel, onBack: () -> Unit) {
         }
         if (!list.isNullOrEmpty()) Text("You can change the hours of any day once it’s counted, and undo it all under Recently changed.", Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp)
 
-        if (marked.isNotEmpty()) {
+        EarlyCard(vm) { changing = it }
+
+        if (listed.isNotEmpty()) {
             SectionLabel("Days you’ve counted")
             Card {
-                marked.take(shownCounted).forEachIndexed { i, d ->
+                listed.take(shownCounted).forEachIndexed { i, (d, early) ->
                     if (i > 0) HorizontalDivider(color = Line)
                     Row(Modifier.fillMaxWidth().clickable { changing = d }.heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(nameOf(d.date, today), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                            Text(hours(d.startMin, d.endMin), color = Quiet, fontSize = 12.5.sp)
+                            Text(hours(d.startMin, d.endMin) + if (early) ", from EARLY" else "", color = Quiet, fontSize = 12.5.sp)
                         }
-                        Text(Fmt.duration(ms[d.date] ?: 0), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(Fmt.duration(home[d.date].orEmpty().sumOf { it.ms }), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                if (marked.size > shownCounted) TextButton(onClick = { shownCounted += 20 }, modifier = Modifier.padding(horizontal = 6.dp)) { Text("Show earlier days (${marked.size - shownCounted})") }
+                if (listed.size > shownCounted) TextButton(onClick = { shownCounted += 20 }, modifier = Modifier.padding(horizontal = 6.dp)) { Text("Show earlier days (${listed.size - shownCounted})") }
             }
         }
         Spacer(Modifier.height(28.dp))
@@ -186,6 +197,109 @@ fun HomeWorkScreen(vm: MainViewModel, onBack: () -> Unit) {
     changing?.let { d -> DayHoursDialog(vm, d, usual) { changing = null } }
 }
 
+/** From when you first worked at home that day to when you last did. */
+private fun dayOf(d: LocalDate, spans: List<Span>, days: LocalDays): HomeWorkDay {
+    fun min(ms: Long) = days.at(ms).toLocalTime().let { it.hour * 60 + it.minute }
+    return HomeWorkDay(d, min(spans.first().startMs), if (spans.last().endMs >= days.startOf(d.plusDays(1))) 24 * 60 else min(spans.last().endMs))
+}
+
+/** Connecting EARLY, what counts as work there, and entries that look like they were left running. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EarlyCard(vm: MainViewModel, onChange: (HomeWorkDay) -> Unit) {
+    val state by vm.early.collectAsState()
+    val tracked by vm.tracked.collectAsState()
+    val worked by vm.worked.collectAsState()
+    val days by vm.days.collectAsState()
+    val today = LocalDate.now(vm.zone)
+    var connecting by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    val activities = remember(tracked) { tracked.groupBy { it.activity }.map { (name, l) -> Triple(name, l.last().work, l.sumOf { it.endMs - it.startMs }) }.sortedByDescending { it.third } }
+    val long = remember(tracked, worked, state, days) {
+        tracked.filter { it.work && it.endMs - it.startMs >= Early.LONG_MS && it.externalId !in state.fine && days.date(it.startMs) !in worked.answered && days.date(it.startMs) >= today.minusDays(60) }.sortedByDescending { it.startMs }.take(5)
+    }
+    SectionLabel("Hours from EARLY")
+    Card {
+        if (!state.connected) {
+            Text("If you track your work in EARLY, LifeData can read your hours from there. What you tracked while you were at home counts as Work, so there’s nothing to tick off.", Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp), color = Quiet, fontSize = 13.sp)
+            TextButton(onClick = { connecting = true }, modifier = Modifier.padding(horizontal = 6.dp)) { Text("Connect EARLY") }
+            return@Card
+        }
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text("Connected", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            val problem = state.problem
+            if (state.busy) Text("Reading your hours…", color = Quiet, fontSize = 12.5.sp)
+            else if (problem != null) Text(problem, color = Danger, fontSize = 12.5.sp)
+            else Text(if (state.lastMs == 0L) "Your hours haven’t been read yet. LifeData tries again when you open it." else "${tracked.size} entries, read ${days.at(state.lastMs).format(DateTimeFormatter.ofPattern("EEE d MMM, h:mm a"))}", color = Quiet, fontSize = 12.5.sp)
+        }
+        if (activities.isNotEmpty()) {
+            Text("What counts as work", Modifier.padding(horizontal = 14.dp), color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            FlowRow(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                activities.forEach { (name, work, _) -> FilterChip(work, { vm.setEarlyWork(name, !work) }, { Text(name) }) }
+            }
+        }
+        Row(Modifier.padding(horizontal = 6.dp)) {
+            TextButton(enabled = !state.busy, onClick = { vm.syncEarly(everything = true) }) { Text("Read again") }
+            if (state.problem != null) TextButton(onClick = { connecting = true }) { Text("New key") }
+            TextButton(onClick = { leaving = true }) { Text("Disconnect", color = Danger) }
+        }
+    }
+    if (long.isNotEmpty()) {
+        SectionLabel("Left running?")
+        Card {
+            long.forEachIndexed { i, t ->
+                if (i > 0) HorizontalDivider(color = Line)
+                Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp)) {
+                    Text("${t.activity}, ${Fmt.duration(t.endMs - t.startMs)}", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("${nameOf(days.date(t.startMs), today)}, ${Fmt.clocks(t.startMs, t.endMs, null, vm.zone)}", color = Quiet, fontSize = 12.5.sp)
+                }
+                Row(Modifier.padding(horizontal = 6.dp)) {
+                    TextButton(onClick = { vm.earlyFine(t.externalId) }) { Text("It’s right") }
+                    TextButton(onClick = {
+                        val d = days.date(t.startMs)
+                        val that = tracked.filter { it.work && days.date(it.startMs) == d }
+                        onChange(dayOf(d, listOf(Span(that.first().startMs, minOf(that.maxOf { it.endMs }, days.startOf(d.plusDays(1))))), days))
+                    }) { Text("Change that day here") }
+                }
+            }
+        }
+        Text("You can fix an entry in EARLY instead, and LifeData picks it up the next time it reads your hours.", Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp)
+    }
+    if (connecting) ConnectDialog(vm) { connecting = false }
+    if (leaving) AlertDialog(
+        onDismissRequest = { leaving = false }, title = { Text("Disconnect EARLY?") },
+        text = { Text("The key and the hours read from EARLY are removed from LifeData, so those days count as Home again unless you’ve given them hours here. Nothing changes in EARLY.") },
+        confirmButton = { TextButton(onClick = { vm.disconnectEarly(); leaving = false }) { Text("Disconnect", color = Danger) } },
+        dismissButton = { TextButton(onClick = { leaving = false }) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun ConnectDialog(vm: MainViewModel, onClose: () -> Unit) {
+    var key by remember { mutableStateOf("") }
+    var secret by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        title = { Text("Connect EARLY") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("In EARLY, open My account and choose Generate API key. Paste both parts here. The secret is only shown once, and a new key stops the one before from working.", fontSize = 13.sp)
+                OutlinedTextField(key, { key = it }, singleLine = true, label = { Text("API key") }, modifier = Modifier.padding(top = 8.dp))
+                OutlinedTextField(secret, { secret = it }, singleLine = true, label = { Text("API secret") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.padding(top = 8.dp))
+                Text("They’re kept only in LifeData on this phone, and aren’t in your backup.", Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp)
+                problem?.let { Text(it, Modifier.padding(top = 6.dp), color = Danger, fontSize = 13.sp) }
+            }
+        },
+        confirmButton = { TextButton(enabled = !busy && key.isNotBlank() && secret.isNotBlank(), onClick = {
+            busy = true; problem = null
+            vm.connectEarly(key.trim(), secret.trim()) { busy = false; problem = it; if (it == null) onClose() }
+        }) { Text(if (busy) "Checking…" else "Connect") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = onClose) { Text("Cancel") } },
+    )
+}
+
 /** On Today: what's counted as worked from home that day, or the question if it could have been. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -198,12 +312,15 @@ fun HomeWorkCard(vm: MainViewModel, day: LocalDate) {
     val tree by vm.tree.collectAsState()
     val today = LocalDate.now(vm.zone)
     if (day > today) return
+    val worked by vm.worked.collectAsState()
+    val counted by vm.counted.collectAsState()
     val row = said.lastOrNull { it.date == day }
     var changing by remember(day) { mutableStateOf<HomeWorkDay?>(null) }
     val now = System.currentTimeMillis()
-    // Today it's asked as soon as the notification would be; another day needs an hour at home to have been one.
-    val asked = remember(entries, asleep, usual, row, day, days, tree) {
-        if (row?.worked == true) null
+    val early by vm.early.collectAsState()
+    // With EARLY, today's hours come in once you've tracked them. Otherwise it's asked as soon as the notification would be; another day needs an hour at home to have been one.
+    val asked = remember(entries, asleep, usual, row, worked, early.connected, day, days, tree) {
+        if (row?.worked == true || (row == null && day in worked.known(days)) || (day == today && early.connected)) null
         else (if (day == today) HomeWork.question(entries, usual, row?.let { HomeWork.Said(it.worked, it.atMs) }, now, days, tree)?.day else null)
             ?: HomeWork.suggest(entries, asleep, usual, day, days, tree)?.day?.takeIf { day.dayOfWeek in usual.days && row == null }
     }
@@ -211,11 +328,13 @@ fun HomeWorkCard(vm: MainViewModel, day: LocalDate) {
         val from = days.startOf(day); val to = days.startOf(day.plusDays(1))
         entries.any { it.placeId != null && it.endMs > from && it.startMs < to && tree.isWithin(it.categoryId, app.lifedata.core.CategoryTree.HOME_ID) }
     }
-    if (row?.worked == true) Card(Modifier.padding(top = 12.dp)) {
-        Row(Modifier.fillMaxWidth().clickable { changing = row.toCore() }.heightIn(min = 52.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    val tracked = if (row != null) null else remember(counted, day) { HomeWork.byDay(counted.entries, counted.rollups.days)[day] }
+    val shown = row?.takeIf { it.worked }?.toCore() ?: tracked?.let { dayOf(day, it, days) }
+    if (shown != null) Card(Modifier.padding(top = 12.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { changing = shown }.heightIn(min = 52.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(if (day == today) "Working from home" else "Worked from home", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text(hours(row.startMin, row.endMin), color = Quiet, fontSize = 12.5.sp)
+                Text(hours(shown.startMin, shown.endMin) + if (tracked != null) ", ${Fmt.duration(tracked.sumOf { it.ms })} from EARLY" else "", color = Quiet, fontSize = 12.5.sp)
             }
             Text("Change", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
@@ -238,10 +357,16 @@ fun HomeWorkCard(vm: MainViewModel, day: LocalDate) {
 @Composable
 private fun DayHoursDialog(vm: MainViewModel, d: HomeWorkDay, usual: WorkHours, onClose: () -> Unit) {
     val said by vm.homeWork.collectAsState()
-    val on = said.any { it.worked && it.date == d.date }
+    val worked by vm.worked.collectAsState()
+    val days by vm.days.collectAsState()
+    val row = said.lastOrNull { it.date == d.date }
+    val tracked = worked.tracked.any { it.work && days.date(it.startMs) == d.date }
+    val on = row?.worked == true || (row == null && tracked)
     HoursDialog(d.date.format(DateTimeFormatter.ofPattern("EEEE d MMMM")), d.startMin, d.endMin,
         onSave = { s, e -> vm.workedFromHome(listOf(d.copy(startMin = s, endMin = e))) }, onDismiss = onClose) {
         Text("Your usual hours are ${hours(usual.startMin, usual.endMin)}. Only the time you’re at home in these hours counts.", Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.5.sp)
+        if (tracked && row != null) TextButton(onClick = { vm.useEarly(d.date); onClose() }) { Text("Use the hours from EARLY") }
+        if (tracked && row == null) Text("Saving puts these in place of what EARLY has for this day.", color = Quiet, fontSize = 12.5.sp)
         if (on) TextButton(onClick = { vm.notFromHome(d.date); onClose() }) { Text("I wasn’t working from home", color = Danger) }
     }
 }

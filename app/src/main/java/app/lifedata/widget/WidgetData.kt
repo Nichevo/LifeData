@@ -133,7 +133,7 @@ data class WidgetSnapshot(
 
             // Totals and today's strip show sleep apart and work from home as Work; places and time out are worked out from the visits themselves.
             val slept = db.sleeps().allNow().map { it.toCore() }
-            val shown = ShownTime(live, Rollups(tree, days), tree, if (SleepSync.apart(context)) slept else emptyList(), db.homeWork().allNow().worked(), slept)
+            val shown = ShownTime(live, Rollups(tree, days), tree, if (SleepSync.apart(context)) slept else emptyList(), db.worked(), slept)
             val rollups = shown.rollups
             val today = LocalDate.now()
             val dayTotals = rollups.totals(shown.entries, today, Period.DAY, upToMs = now).filter { it.ms > 0 }

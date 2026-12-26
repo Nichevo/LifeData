@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import java.io.OutputStream
 
 @Database(
-    entities = [PointEntity::class, CategoryEntity::class, PlaceEntity::class, VisitEntity::class, TripEntity::class, ActivityEntity::class, GoalEntity::class, RemovedEntity::class, OutageEntity::class, GpsOnEntity::class, JourneyMarkEntity::class, AwayEditEntity::class, RouteRuleEntity::class, SleepEntity::class, TagEntity::class, DayTagsEntity::class, ChangeEntity::class, HomeWorkEntity::class],
+    entities = [PointEntity::class, CategoryEntity::class, PlaceEntity::class, VisitEntity::class, TripEntity::class, ActivityEntity::class, GoalEntity::class, RemovedEntity::class, OutageEntity::class, GpsOnEntity::class, JourneyMarkEntity::class, AwayEditEntity::class, RouteRuleEntity::class, SleepEntity::class, TagEntity::class, DayTagsEntity::class, ChangeEntity::class, HomeWorkEntity::class, TrackedEntity::class],
     version = AppDatabase.VERSION,
     exportSchema = true,
 )
@@ -33,10 +33,11 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dayTags(): DayTagsDao
     abstract fun changes(): ChangeDao
     abstract fun homeWork(): HomeWorkDao
+    abstract fun tracked(): TrackedDao
 
     companion object {
         const val NAME = "lifedata.db"
-        const val VERSION = 16
+        const val VERSION = 17
         fun create(context: Context): AppDatabase {
             app.lifedata.sync.RestoreFiles.applyPending(context.getDatabasePath(NAME))
             return open(context, NAME)
@@ -44,7 +45,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun open(context: Context, name: String): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17)
                 .build()
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -145,6 +146,12 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_15_16 = object : Migration(15, 16) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS `home_work` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `day` INTEGER NOT NULL, `worked` INTEGER NOT NULL, `startMin` INTEGER NOT NULL, `endMin` INTEGER NOT NULL, `atMs` INTEGER NOT NULL)")
+            }
+        }
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `tracked` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `externalId` TEXT NOT NULL, `startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL, `activity` TEXT NOT NULL, `work` INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracked_startMs` ON `tracked` (`startMs`)")
             }
         }
         // Undo puts whole rows from up to 30 days back into these tables, so a column added here needs a default.

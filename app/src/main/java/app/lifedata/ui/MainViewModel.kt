@@ -24,7 +24,11 @@ import app.lifedata.core.HomeWorkDay
 import app.lifedata.core.WorkHours
 import app.lifedata.data.AwayEditEntity
 import app.lifedata.data.HomeWorkEntity
-import app.lifedata.data.worked
+import app.lifedata.data.TrackedEntity
+import app.lifedata.data.forgetHomeWork
+import app.lifedata.data.workedFrom
+import app.lifedata.core.Worked
+import app.lifedata.connect.EarlySync
 import app.lifedata.data.workedFromHome
 import app.lifedata.data.notFromHome
 import app.lifedata.data.changeUsualHours
@@ -127,16 +131,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (past) io { repo.changeUsualHours(was, hours); WidgetUpdater.updateAll(app) }
     }
 
+    /** Your entries from EARLY, once it's connected. */
+    val tracked: StateFlow<List<TrackedEntity>> = app.db.tracked().all().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val worked: StateFlow<Worked> = combine(homeWork, tracked, ::workedFrom).stateIn(viewModelScope, SharingStarted.Eagerly, Worked.NONE)
+
+    data class EarlyState(val connected: Boolean, val busy: Boolean, val lastMs: Long, val problem: String?, val fine: Set<String>)
+    private fun earlyNow(busy: Boolean = false) = EarlyState(EarlySync.connected(app), busy, EarlySync.lastMs(app), EarlySync.problem(app), EarlySync.fine(app))
+    val early = MutableStateFlow(earlyNow())
+    fun syncEarly(everything: Boolean = false) = io {
+        if (!EarlySync.connected(app)) return@io
+        early.value = earlyNow(busy = true)
+        try { if (EarlySync.run(app, everything)) WidgetUpdater.updateAll(app) } finally { early.value = earlyNow() }
+    }
+    fun connectEarly(key: String, secret: String, done: (String?) -> Unit) = io {
+        val problem = try { EarlySync.connect(app, key, secret); null } catch (e: EarlySync.Problem) { e.message } catch (e: java.io.IOException) { "Couldn’t reach EARLY. Check your connection and try again." }
+        withContext(Dispatchers.Main) { early.value = earlyNow(); done(problem) }
+        if (problem == null) { HomeWorkAsk.clear(app); syncEarly() }
+    }
+    /** Forgets the key and the hours that came with it. Days you've given hours of your own keep them. */
+    fun disconnectEarly() = io { EarlySync.forget(app); app.db.tracked().deleteAll(); early.value = earlyNow(); WidgetUpdater.updateAll(app) }
+    fun setEarlyWork(activity: String, on: Boolean) = io { EarlySync.setWork(app, activity, on); app.db.tracked().setWork(activity, on); WidgetUpdater.updateAll(app) }
+    fun earlyFine(id: String) { EarlySync.setFine(app, id); early.value = earlyNow() }
+    fun useEarly(date: LocalDate) = io { repo.forgetHomeWork(date); WidgetUpdater.updateAll(app) }
+
     fun workedFromHome(list: List<HomeWorkDay>) = io { repo.workedFromHome(list); answered(list.map { it.date }) }
     fun notFromHome(date: LocalDate) = io { repo.notFromHome(date); answered(listOf(date)) }
     private suspend fun answered(dates: List<LocalDate>) { if (today.value in dates) HomeWorkAsk.clear(app); WidgetUpdater.updateAll(app) }
 
     /** [entries] and [rollups] with the time you worked from home as Work, for anything that adds up time by group. Sleep is part of Home. */
-    val counted: StateFlow<ShownTime> = combine(entries, rollups, tree, homeWork, asleep) { e, r, t, h, a -> ShownTime(e, r, t, emptyList(), h.worked(), a) }
+    val counted: StateFlow<ShownTime> = combine(entries, rollups, tree, worked, asleep) { e, r, t, w, a -> ShownTime(e, r, t, emptyList(), w, a) }
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, ShownTime(emptyList(), rollups.value, tree.value, emptyList()))
 
     /** The same, with sleep apart from Home when that's wanted, as Today and Trends show it. */
-    val shownTime: StateFlow<ShownTime> = combine(combine(entries, rollups, tree, ::Triple), homeWork, asleep, sleepApart) { (e, r, t), h, a, apart -> ShownTime(e, r, t, if (apart) a else emptyList(), h.worked(), a) }
+    val shownTime: StateFlow<ShownTime> = combine(combine(entries, rollups, tree, ::Triple), worked, asleep, sleepApart) { (e, r, t), w, a, apart -> ShownTime(e, r, t, if (apart) a else emptyList(), w, a) }
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, ShownTime(emptyList(), rollups.value, tree.value, emptyList()))
 
     /** App lock. Kept here, or turning the phone would lock it again. */

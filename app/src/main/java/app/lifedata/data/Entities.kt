@@ -228,3 +228,9 @@ data class GoalEntity(
     val mode: String? = null,  // travel mode for DISTANCE; null = any
     val atMost: Boolean = false,
 )
+
+/** An entry from your time tracker. [work] is kept here so that everything adding up time can tell. See app.lifedata.core.Tracked. */
+@Entity(tableName = "tracked", indices = [Index("startMs")])
+data class TrackedEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val externalId: String, val startMs: Long, val endMs: Long, val activity: String, val work: Boolean) {
+    fun toCore() = app.lifedata.core.Tracked(externalId, startMs, endMs, activity, work)
+}
