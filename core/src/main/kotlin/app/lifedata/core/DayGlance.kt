@@ -25,17 +25,23 @@ class DayGlance(
     private val tree: CategoryTree,
     private val days: LocalDays,
     private val now: Long,
+    /** [entries] with the time you worked from home as Work. Then [tree] has From home in it too. */
+    counted: List<TimeEntry> = entries,
 ) {
-    private val entries = entries.filter { it.endMs > it.startMs }.sortedBy { it.startMs }
+    private val entries = entries.tidy()
+    private val counted = if (counted === entries) this.entries else counted.tidy()
     private val roots = java.util.concurrent.ConcurrentHashMap<Long, Long>()
-    private val byDay: Map<LocalDate, List<TimeEntry>> by lazy {
+    private val byDay by lazy { byDay(this.entries) }
+    private val countedByDay by lazy { if (this.counted === this.entries) byDay else byDay(this.counted) }
+    private fun List<TimeEntry>.tidy() = filter { it.endMs > it.startMs }.sortedBy { it.startMs }
+    private fun byDay(entries: List<TimeEntry>): Map<LocalDate, List<TimeEntry>> {
         val out = HashMap<LocalDate, MutableList<TimeEntry>>()
-        for (e in this.entries) {
+        for (e in entries) {
             var d = date(e.startMs)
             val last = date(e.endMs - 1)
             while (!d.isAfter(last)) { out.getOrPut(d) { mutableListOf() } += e; d = d.plusDays(1) }
         }
-        out
+        return out
     }
     private val firstSeen: Map<Long, Long> by lazy {
         val out = HashMap<Long, Long>()
@@ -62,7 +68,7 @@ class DayGlance(
         val recorded = list.sumOf { clip(it.startMs, it.endMs, s, t) }
         if (recorded < MIN_RECORDED_MS) return DaySquare(d, null, false)
         if (hasHome && recorded >= AWAY_RECORDED_MS && list.none { isHome(it) }) return DaySquare(d, null, true)
-        fun top(from: Long, to: Long) = list.groupBy { root(it) }
+        fun top(from: Long, to: Long) = countedByDay[d].orEmpty().groupBy { root(it) }
             .mapValues { (_, v) -> v.sumOf { clip(it.startMs, it.endMs, from, to) } }
             .filterValues { it > 0 }.maxByOrNull { it.value }?.key
         return DaySquare(d, top(at(d, WAKING_FROM), at(d, WAKING_TO)) ?: top(s, t), false)
@@ -74,7 +80,7 @@ class DayGlance(
 
     fun slices(d: LocalDate): List<DaySlice> {
         val s = start(d); val t = start(d.plusDays(1)); val len = (t - s).toFloat()
-        return byDay[d].orEmpty().map {
+        return countedByDay[d].orEmpty().map {
             DaySlice((maxOf(it.startMs, s) - s) / len, (minOf(it.endMs, t) - s) / len, root(it))
         }
     }
@@ -103,6 +109,8 @@ class DayGlance(
         else out.groupBy { it.placeId!! }.mapValues { (_, v) -> v.sumOf { clip(it.startMs, it.endMs, s, t) } }
             .maxByOrNull { it.value }?.takeIf { it.value >= MENTION_MS }
             ?.let { (id, ms) -> parts += "${InsightEngine.fmtDur(ms)} at ${placeNames[id] ?: "a place"}" }
+        val fromHome = countedByDay[d].orEmpty().filter { it.categoryId == HomeWork.ID }.sumOf { clip(it.startMs, minOf(it.endMs, now), s, t) }
+        if (fromHome >= MENTION_MS) parts += "${InsightEngine.fmtDur(fromHome)} working from home"
         val walks = tripsOn(s, t).filter { it.mode == TravelMode.WALKING || it.mode == TravelMode.RUNNING }
         if (walks.isNotEmpty()) {
             val km = walks.sumOf { it.distanceM } / 1000

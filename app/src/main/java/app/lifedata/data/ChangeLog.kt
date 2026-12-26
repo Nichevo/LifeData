@@ -20,7 +20,7 @@ const val UNDO_DAYS = 30L
 private const val UNDO_MS = UNDO_DAYS * 86_400_000L
 
 /** Everything a correction can touch. */
-private val TABLES = listOf("visits", "trips", "places", "removed", "categories", "goals", "route_rules", "journey_marks", "away_edits", "tags", "day_tags")
+private val TABLES = listOf("visits", "trips", "places", "removed", "categories", "goals", "route_rules", "journey_marks", "away_edits", "tags", "day_tags", "home_work")
 /** Too big to copy each time, and only deleting a day touches them: the column that says when, by table. */
 private val BIG_TABLES = mapOf("points" to "timeMs", "activities" to "timeMs", "sleeps" to "wokeMs")
 

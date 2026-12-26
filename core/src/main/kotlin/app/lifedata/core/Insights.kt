@@ -90,11 +90,14 @@ data class GoalProgress(val goal: Goal, val value: Double) {
 }
 
 object Goals {
-    /** Progress inside [range] (start/end ms). Units: TIME hours, VISITS count, DISTANCE km. */
-    fun progress(goal: Goal, entries: List<TimeEntry>, trips: List<TripInfo>, tree: CategoryTree, range: Pair<Long, Long>): GoalProgress {
+    /**
+     * Progress inside [range] (start/end ms). Units: TIME hours, VISITS count, DISTANCE km. Time is
+     * added up from [counted], which has the time you worked from home as Work, along with its [tree].
+     */
+    fun progress(goal: Goal, entries: List<TimeEntry>, trips: List<TripInfo>, tree: CategoryTree, range: Pair<Long, Long>, counted: List<TimeEntry> = entries): GoalProgress {
         fun overlap(s: Long, e: Long) = (minOf(e, range.second) - maxOf(s, range.first)).coerceAtLeast(0)
         val v = when (goal.kind) {
-            GoalKind.TIME -> entries.filter { goal.categoryId != null && tree.isWithin(it.categoryId, goal.categoryId) }
+            GoalKind.TIME -> counted.filter { goal.categoryId != null && tree.isWithin(it.categoryId, goal.categoryId) }
                 .sumOf { overlap(it.startMs, it.endMs) } / 3_600_000.0
             // A visit counts for the week it started in.
             GoalKind.VISITS -> entries.count {

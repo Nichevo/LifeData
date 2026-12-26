@@ -51,7 +51,7 @@ import java.io.IOException
 import java.io.OutputStream
 
 @Composable
-fun DataScreen(vm: MainViewModel, onSetup: () -> Unit, onHealth: () -> Unit, onGroups: () -> Unit, onFeed: () -> Unit, onChanges: () -> Unit) {
+fun DataScreen(vm: MainViewModel, onSetup: () -> Unit, onHealth: () -> Unit, onGroups: () -> Unit, onFeed: () -> Unit, onChanges: () -> Unit, onHomeWork: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { TrackingPrefs(context) }
     var recording by remember { mutableStateOf(prefs.enabled) }
@@ -121,6 +121,7 @@ fun DataScreen(vm: MainViewModel, onSetup: () -> Unit, onHealth: () -> Unit, onG
         SectionLabel("Make it yours")
         Card {
             LinkRow("Your groups", "Rename, recolour, add or delete them, and file places", onGroups)
+            LinkRow("Work from home", "Your work hours, and which days you worked from home", onHomeWork)
             LinkRow("Feed your own apps", "A file each day, or a signal when you arrive or leave", onFeed)
             LinkRow("Recently changed", "Undo a correction, merge or deletion from the last 30 days", onChanges)
         }

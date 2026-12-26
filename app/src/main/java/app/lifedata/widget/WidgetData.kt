@@ -9,11 +9,11 @@ import app.lifedata.core.Goals
 import app.lifedata.core.Period
 import app.lifedata.connect.SleepSync
 import app.lifedata.core.Rollups
-import app.lifedata.core.Sleep
 import app.lifedata.data.ShownTime
 import app.lifedata.core.TravelMode
 import app.lifedata.core.TravelStats
 import app.lifedata.data.TimeSpent
+import app.lifedata.data.worked
 import app.lifedata.data.toGoal
 import app.lifedata.tracking.TrackingPrefs
 import app.lifedata.tracking.TrackingService
@@ -131,9 +131,9 @@ data class WidgetSnapshot(
             // Count the current stay up to now, as the app does.
             val live = if (current != null) entries.map { if (it.placeId == current.placeId && it.endMs == current.endMs) it.copy(endMs = now) else it } else entries
 
-            // Totals and today's strip show sleep apart; places and time out are worked out from the visits themselves.
-            val asleep = if (SleepSync.apart(context)) db.sleeps().allNow().map { it.toCore() } else emptyList()
-            val shown = ShownTime(live, Rollups(tree, days), tree, asleep)
+            // Totals and today's strip show sleep apart and work from home as Work; places and time out are worked out from the visits themselves.
+            val slept = db.sleeps().allNow().map { it.toCore() }
+            val shown = ShownTime(live, Rollups(tree, days), tree, if (SleepSync.apart(context)) slept else emptyList(), db.homeWork().allNow().worked(), slept)
             val rollups = shown.rollups
             val today = LocalDate.now()
             val dayTotals = rollups.totals(shown.entries, today, Period.DAY, upToMs = now).filter { it.ms > 0 }
@@ -141,7 +141,7 @@ data class WidgetSnapshot(
             val wk = rollups.rangeContaining(today, Period.WEEK)
             val wkRange = wk.startMs(days) to wk.endMs(days)
             val goals = db.goals().allNow().map { it.toGoal() }.map { g ->
-                val p = Goals.progress(g, live, trips, tree, wkRange)
+                val p = Goals.progress(g, live, trips, shown.tree, wkRange, shown.entries)
                 val value = when (g.kind) {
                     GoalKind.TIME -> Fmt.duration((p.value * 3_600_000).toLong())
                     GoalKind.VISITS -> "%.0f".format(p.value)
@@ -174,7 +174,7 @@ data class WidgetSnapshot(
             val dayStart = days.startOf(today)
             val dayEnd = days.startOf(today.plusDays(1))
             val dayLen = (dayEnd - dayStart).toFloat()
-            fun colorOf(cat: Long) = if (cat == Sleep.ID) Sleep.NODE.colorArgb else tree.path(cat).firstOrNull()?.colorArgb ?: tree.byId[cat]?.colorArgb ?: 0xFF9AA0A6
+            fun colorOf(cat: Long) = shown.tree.path(cat).firstOrNull()?.colorArgb ?: tree.byId[cat]?.colorArgb ?: 0xFF9AA0A6
             val todays = live.filter { it.endMs > dayStart && it.startMs < dayEnd }.sortedBy { it.startMs }
             val daySegs = shown.entries.filter { it.endMs > dayStart && it.startMs < dayEnd }.sortedBy { it.startMs }.map { DaySeg(((maxOf(it.startMs, dayStart) - dayStart) / dayLen), ((minOf(it.endMs, dayEnd, now) - dayStart) / dayLen), colorOf(it.categoryId)) }
                 .filter { it.to > it.from }

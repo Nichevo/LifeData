@@ -1,11 +1,7 @@
 package app.lifedata.data
 
 import app.lifedata.core.Asleep
-import app.lifedata.core.CategoryTree
-import app.lifedata.core.Rollups
-import app.lifedata.core.Sleep
 import app.lifedata.core.Span
-import app.lifedata.core.TimeEntry
 
 /** Shorter than any whole day, longer than any visit you'd delete on its own. */
 private const val DELETED_DAY_MS = 20 * 3_600_000L
@@ -22,13 +18,4 @@ suspend fun Repository.keepSleep(window: Span, nights: List<Asleep>): Boolean = 
     db.sleeps().deleteBetween(window.startMs, window.endMs)
     db.sleeps().insertAll(new.map { SleepEntity(startMs = it.startMs, endMs = it.endMs, wokeMs = it.wokeMs) })
     true
-}
-
-/**
- * Time as Today, Trends and the widgets show it, with sleep apart from Home when that's wanted and
- * known. Its entries come in pieces, so anything that counts visits needs the ones it was made from.
- */
-class ShownTime(entries: List<TimeEntry>, rollups: Rollups, tree: CategoryTree, val asleep: List<Asleep>) {
-    val entries: List<TimeEntry> = Sleep.split(entries, asleep, tree)
-    val rollups: Rollups = if (asleep.isEmpty()) rollups else Rollups(Sleep.tree(tree), rollups.days)
 }

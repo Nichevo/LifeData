@@ -53,9 +53,11 @@ fun DrillScreen(
     vm: MainViewModel, periodName: String, epochDay: Long, categoryId: Long,
     onGroup: (String, Long, Long) -> Unit, onPlace: (Long) -> Unit, onEdit: () -> Unit, onBack: () -> Unit,
 ) {
-    val entries by vm.entries.collectAsState()
-    val rollups by vm.rollups.collectAsState()
-    val tree by vm.tree.collectAsState()
+    val counted by vm.counted.collectAsState()
+    val entries = counted.entries; val rollups = counted.rollups; val tree = counted.tree
+    // Time worked from home comes in pieces of visits, so visits are counted from the whole ones.
+    val whole by vm.entries.collectAsState()
+    val onlyShown = categoryId == app.lifedata.core.HomeWork.ID
     val places by vm.places.collectAsState()
     val sleepApart = vm.shownTime.collectAsState().value.asleep.isNotEmpty()
     val opened = Period.valueOf(periodName)
@@ -71,6 +73,13 @@ fun DrillScreen(
     val now = System.currentTimeMillis()
     val drill = rollups.drill(entries, date, period, categoryId, now)
     val groups = drill.groups
+    val visits = if (onlyShown) emptyMap() else rollups.drill(whole, date, period, categoryId, now).places.associate { it.placeId to it.visits }
+    fun times(d: app.lifedata.core.DrillPlace): String {
+        if (!onlyShown) return "${visits[d.placeId] ?: d.visits}"
+        val r = rollups.rangeContaining(date, period)
+        val n = app.lifedata.core.HomeWork.byDay(entries.filter { it.placeId == d.placeId }, rollups.days).keys.count { it >= r.start && it < r.endExclusive }
+        return if (n == 1) "1 day" else "$n days"
+    }
     val trips by vm.trips.collectAsState()
     val range = rollups.rangeContaining(date, period)
     val byMode = if (drill.travelMs <= 0) emptyList() else trips
@@ -120,14 +129,14 @@ fun DrillScreen(
                 if (drill.places.isEmpty()) Text("No places here ${names.during}.", Modifier.padding(14.dp), color = Quiet)
                 drill.places.forEach { d ->
                     val name = places.firstOrNull { it.id == d.placeId }?.name ?: "Unknown place"
-                    TotalRow(Fmt.color(node.colorArgb), "$name (${d.visits})", Fmt.duration(d.ms), onClick = { onPlace(d.placeId) })
+                    TotalRow(Fmt.color(node.colorArgb), "$name (${times(d)})", Fmt.duration(d.ms), onClick = { onPlace(d.placeId) })
                 }
             }
         }
-        OutlinedButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+        if (!onlyShown) OutlinedButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
             Text("+ New group in ${node.name}", color = Accent)
         }
-        TextButton(onClick = onEdit, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) { Text("Change ${node.name}: its name, colour or places") }
+        if (!onlyShown) TextButton(onClick = onEdit, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) { Text("Change ${node.name}: its name, colour or places") }
     }
 
     if (adding) {

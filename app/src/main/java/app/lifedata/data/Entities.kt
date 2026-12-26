@@ -159,6 +159,15 @@ data class TagEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name
 @Entity(tableName = "day_tags")
 data class DayTagsEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val day: Long, val tags: String)
 
+/** Whether you worked from home on a day, which is its epoch day, and between which times, in minutes from midnight. */
+@Entity(tableName = "home_work")
+data class HomeWorkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0, val day: Long, val worked: Boolean, val startMin: Int, val endMin: Int, /** When you said so. */ val atMs: Long,
+) {
+    val date: java.time.LocalDate get() = java.time.LocalDate.ofEpochDay(day)
+    fun toCore() = app.lifedata.core.HomeWorkDay(date, startMin, endMin)
+}
+
 /** Something you changed in the last 30 days and how to put it back: [data] is a zipped app.lifedata.core.ChangeSet. */
 @Entity(tableName = "changes")
 data class ChangeEntity(

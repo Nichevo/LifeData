@@ -7,10 +7,13 @@ import java.time.LocalTime
 data class TimesheetDay(
     val date: LocalDate, val inAt: LocalTime, /** Null while you're still there. */ val outAt: LocalTime?,
     /** In the zone you've drawn, or null when there was nothing left to tell from. */ val deskMin: Int?,
-    val offSiteMin: Int, val totalMin: Int,
+    val offSiteMin: Int, val totalMin: Int, /** Worked from home, which is in [totalMin] too. */ val homeMin: Int = 0,
 ) {
     /** On site, but not at the desk. */
-    val awayMin: Int? get() = deskMin?.let { totalMin - it }
+    val awayMin: Int? get() = deskMin?.let { siteMin - it }
+    val siteMin: Int get() = totalMin - homeMin
+    /** In and out are when you started and finished at home, because you weren't on site at all. */
+    val onlyHome: Boolean get() = homeMin > 0 && siteMin == 0
 }
 
 /** In, out and the time between for each day at a place. */
@@ -44,16 +47,33 @@ object Timesheet {
             TimesheetDay(d, time(arrived), time(out).takeUnless { now != null && left >= now }, desk, off, total)
         }.toList()
 
+    /** Adds the time worked from home to the days in [rows], and the days that were all from home. */
+    fun withHome(rows: List<TimesheetDay>, home: Map<LocalDate, List<Span>>, range: PeriodRange, days: LocalDays, stepMin: Int = 1, now: Long? = null): List<TimesheetDay> {
+        val step = stepMin * 60_000L
+        fun round(ms: Long) = ((ms + step / 2) / step).toInt() * stepMin
+        fun clock(ms: Long): LocalTime = HomeWork.time(round(days.at(ms).toLocalTime().toSecondOfDay() * 1000L))
+        val byDate = rows.associateBy { it.date }
+        return (byDate.keys + home.keys.filter { it >= range.start && it < range.endExclusive }).sorted().mapNotNull { d ->
+            val spans = home[d]; val row = byDate[d]
+            val min = spans?.sumOf { it.ms }?.let(::round) ?: 0
+            if (spans == null || min == 0) return@mapNotNull row
+            val from = clock(spans.first().startMs); val to = clock(spans.last().endMs).takeUnless { now != null && spans.last().endMs >= now }
+            if (row == null) TimesheetDay(d, from, to, null, 0, min, min)
+            else row.copy(inAt = minOf(row.inAt, from), outAt = if (row.outAt == null || to == null) null else maxOf(row.outAt, to), totalMin = row.totalMin + min, homeMin = min)
+        }
+    }
+
     /** "8:05" */
     fun hours(min: Int): String = "%d:%02d".format(min / 60, min % 60)
 
     /** [desk] is the name of the zone, or null when there isn't one. */
     fun csv(rows: List<TimesheetDay>, desk: String?): String = buildString {
-        appendLine((listOf("date", "day", "in", "out") + (if (desk != null) listOf(cell(desk), "elsewhere on site") else emptyList()) + listOf("off site", "total")).joinToString(","))
+        val home = rows.any { it.homeMin > 0 }
+        appendLine((listOf("date", "day", "in", "out") + (if (desk != null) listOf(cell(desk), "elsewhere on site") else emptyList()) + "off site" + (if (home) listOf("from home") else emptyList()) + "total").joinToString(","))
         for (r in rows) appendLine(buildList {
             add(r.date.toString()); add(r.date.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }); add(r.inAt.toString()); add(r.outAt?.toString().orEmpty())
             if (desk != null) { add(r.deskMin?.let(::hours).orEmpty()); add(r.awayMin?.let(::hours).orEmpty()) }
-            add(hours(r.offSiteMin)); add(hours(r.totalMin))
+            add(hours(r.offSiteMin)); if (home) add(hours(r.homeMin)); add(hours(r.totalMin))
         }.joinToString(","))
     }
 

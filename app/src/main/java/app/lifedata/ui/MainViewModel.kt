@@ -20,7 +20,14 @@ import app.lifedata.core.Span
 import app.lifedata.core.TimeEntry
 import app.lifedata.core.TripAway
 import app.lifedata.core.TripsAway
+import app.lifedata.core.HomeWorkDay
+import app.lifedata.core.WorkHours
 import app.lifedata.data.AwayEditEntity
+import app.lifedata.data.HomeWorkEntity
+import app.lifedata.data.worked
+import app.lifedata.data.workedFromHome
+import app.lifedata.data.notFromHome
+import app.lifedata.data.changeUsualHours
 import app.lifedata.data.Derived
 import app.lifedata.data.Gap
 import app.lifedata.data.LookList
@@ -46,6 +53,9 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.delay
+import androidx.work.ExistingWorkPolicy
+import app.lifedata.tracking.HomeWorkAsk
+import app.lifedata.tracking.HomeWorkPrefs
 import app.lifedata.tracking.Pausing
 import app.lifedata.tracking.TrackingPrefs
 import app.lifedata.tracking.TrackingService
@@ -102,8 +112,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun syncSleep() = io { if (SleepSync.run(app)) WidgetUpdater.updateAll(app) }
 
-    /** [entries] and [rollups] as Today and Trends show them. */
-    val shownTime: StateFlow<ShownTime> = combine(entries, rollups, tree, asleep, sleepApart) { e, r, t, a, apart -> ShownTime(e, r, t, if (apart) a else emptyList()) }
+    /** What you've said about working from home, day by day. */
+    val homeWork: StateFlow<List<HomeWorkEntity>> = app.db.homeWork().all().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    private val homeWorkPrefs = HomeWorkPrefs(app)
+    val workHours = MutableStateFlow(homeWorkPrefs.hours)
+    val askHomeWork = MutableStateFlow(homeWorkPrefs.ask)
+    fun setAskHomeWork(on: Boolean) { homeWorkPrefs.ask = on; askHomeWork.value = on; if (!on) HomeWorkAsk.clear(app) }
+
+    /** Your usual hours from now on, and with [past] also for the days that had the ones before. */
+    fun setWorkHours(hours: WorkHours, past: Boolean) {
+        val was = workHours.value
+        homeWorkPrefs.hours = hours; workHours.value = hours
+        HomeWorkAsk.schedule(app, ExistingWorkPolicy.REPLACE)
+        if (past) io { repo.changeUsualHours(was, hours); WidgetUpdater.updateAll(app) }
+    }
+
+    fun workedFromHome(list: List<HomeWorkDay>) = io { repo.workedFromHome(list); answered(list.map { it.date }) }
+    fun notFromHome(date: LocalDate) = io { repo.notFromHome(date); answered(listOf(date)) }
+    private suspend fun answered(dates: List<LocalDate>) { if (today.value in dates) HomeWorkAsk.clear(app); WidgetUpdater.updateAll(app) }
+
+    /** [entries] and [rollups] with the time you worked from home as Work, for anything that adds up time by group. Sleep is part of Home. */
+    val counted: StateFlow<ShownTime> = combine(entries, rollups, tree, homeWork, asleep) { e, r, t, h, a -> ShownTime(e, r, t, emptyList(), h.worked(), a) }
+        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, ShownTime(emptyList(), rollups.value, tree.value, emptyList()))
+
+    /** The same, with sleep apart from Home when that's wanted, as Today and Trends show it. */
+    val shownTime: StateFlow<ShownTime> = combine(combine(entries, rollups, tree, ::Triple), homeWork, asleep, sleepApart) { (e, r, t), h, a, apart -> ShownTime(e, r, t, if (apart) a else emptyList(), h.worked(), a) }
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, ShownTime(emptyList(), rollups.value, tree.value, emptyList()))
 
     /** App lock. Kept here, or turning the phone would lock it again. */

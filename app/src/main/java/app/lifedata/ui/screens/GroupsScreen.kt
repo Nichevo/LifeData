@@ -218,7 +218,8 @@ fun GroupScreen(vm: MainViewModel, id: Long, onGroup: (Long) -> Unit, onPlace: (
     var all by rememberSaveable { mutableStateOf(false) }
 
     val today = LocalDate.now(vm.zone); val yearStart = days.startOf(today.withDayOfYear(1))
-    val thisYear = entries.filter { it.endMs > yearStart && tree.isWithin(it.categoryId, id) }.sumOf { it.endMs - maxOf(it.startMs, yearStart) }
+    val counted by vm.counted.collectAsState()
+    val thisYear = counted.entries.filter { it.endMs > yearStart && counted.tree.isWithin(it.categoryId, id) }.sumOf { it.endMs - maxOf(it.startMs, yearStart) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         TextButton(onClick = onBack, modifier = Modifier.padding(top = 8.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null); Text(" Back") }

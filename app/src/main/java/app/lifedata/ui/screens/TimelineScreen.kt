@@ -95,6 +95,9 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
         vm.visitAction.value = null
     }
 
+    val counted by vm.counted.collectAsState()
+    fun workedMs(v: VisitEntity) = if (!counted.tree.isWithin(vm.categoryOf(v), app.lifedata.core.CategoryTree.HOME_ID)) 0L
+        else counted.working.sumOf { (minOf(it.endMs, v.endMs, vm.startOf(day.plusDays(1))) - maxOf(it.startMs, v.startMs, vm.startOf(day))).coerceAtLeast(0) }
     val gaps by vm.dayGaps.collectAsState()
     var filling by remember { mutableStateOf<Gap?>(null) }
 
@@ -158,6 +161,7 @@ fun TimelineScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onTrip: (Long, Lo
                                 val to = if (item.endMs > dayEnd) "${Fmt.clock(item.endMs, vm.zone)} next day" else Fmt.clock(item.endMs, vm.zone)
                                 // Overseas, the clocks there are what you'll remember.
                                 Text(if (away) Fmt.clocks(item.startMs, item.endMs, place?.zone, vm.zone) else "$from to $to", color = Quiet, fontSize = 12.5.sp)
+                                workedMs(item).takeIf { it >= 60_000 }?.let { Text("Worked from home, ${Fmt.duration(it)}", color = Quiet, fontSize = 12.5.sp) }
                                 item.note?.let { Text(it, color = Ink, fontSize = 12.5.sp, maxLines = 1) }
                                 tagNames(item.tags)?.let { Text("# $it", color = Accent, fontSize = 12.5.sp, maxLines = 1) }
                                 if (place?.area != null) siteOf(item, place, points)?.let { r ->

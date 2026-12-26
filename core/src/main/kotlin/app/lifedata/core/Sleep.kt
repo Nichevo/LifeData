@@ -35,27 +35,8 @@ object Sleep {
      * stays with the place: a night at a hotel says more about the hotel. A visit comes back in
      * pieces, so count visits from the entries themselves, never from these.
      */
-    fun split(entries: List<TimeEntry>, asleep: List<Asleep>, tree: CategoryTree): List<TimeEntry> {
-        if (asleep.isEmpty()) return entries
-        val sleeps = Spans.union(asleep.map { Span(it.startMs, it.endMs) })
-        val home = tree.byId.keys.filterTo(HashSet()) { tree.isWithin(it, CategoryTree.HOME_ID) }
-        return entries.flatMap { e ->
-            if (e.placeId == null || e.categoryId !in home) return@flatMap listOf(e)
-            // The first sleep that ends after this begins.
-            var i = sleeps.binarySearch { if (it.endMs <= e.startMs) -1 else 1 }.let { -it - 1 }
-            if (i >= sleeps.size || sleeps[i].startMs >= e.endMs) return@flatMap listOf(e)
-            val out = mutableListOf<TimeEntry>()
-            var at = e.startMs
-            while (i < sleeps.size && sleeps[i].startMs < e.endMs) {
-                val from = maxOf(sleeps[i].startMs, at); val to = minOf(sleeps[i].endMs, e.endMs)
-                if (from > at) out += e.copy(startMs = at, endMs = from)
-                if (to > from) out += e.copy(startMs = from, endMs = to, categoryId = ID)
-                at = maxOf(at, to); i++
-            }
-            if (e.endMs > at) out += e.copy(startMs = at)
-            out
-        }
-    }
+    fun split(entries: List<TimeEntry>, asleep: List<Asleep>, tree: CategoryTree): List<TimeEntry> =
+        entries.carve(Spans.union(asleep.map { Span(it.startMs, it.endMs) }), tree, ID)
 
     /** How long you slept, wherever it was, by the day you woke up on. */
     fun byDay(asleep: List<Asleep>, days: LocalDays): Map<LocalDate, Long> =

@@ -80,14 +80,15 @@ fun goalLabel(g: Goal, catName: String?): String {
 fun weekProgress(vm: MainViewModel, goals: List<Goal>, date: LocalDate = LocalDate.now(vm.zone)): List<GoalProgress> {
     val r = vm.rollups.value.rangeContaining(date, Period.WEEK)
     val range = vm.rollups.value.days.let { r.startMs(it) to r.endMs(it) }
-    return goals.map { Goals.progress(it, vm.entries.value, vm.trips.value, vm.tree.value, range) }
+    val counted = vm.counted.value
+    return goals.map { Goals.progress(it, vm.entries.value, vm.trips.value, counted.tree, range, counted.entries) }
 }
 
 @Composable
 fun GoalsCard(vm: MainViewModel) {
     val goals by vm.goals.collectAsState()
     val tree by vm.tree.collectAsState()
-    vm.entries.collectAsState().value; vm.trips.collectAsState().value // recompose when data changes
+    vm.entries.collectAsState().value; vm.counted.collectAsState().value; vm.trips.collectAsState().value // recompose when data changes
     var adding by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var summaryOn by remember { mutableStateOf(SummaryWorker.enabled(context)) }

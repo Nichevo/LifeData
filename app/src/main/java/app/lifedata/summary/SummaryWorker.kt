@@ -28,7 +28,9 @@ import app.lifedata.core.Rollups
 import app.lifedata.core.TimeEntry
 import app.lifedata.core.TripInfo
 import app.lifedata.core.WeeklySummary
+import app.lifedata.data.ShownTime
 import app.lifedata.data.TimeSpent
+import app.lifedata.data.worked
 import app.lifedata.data.toGoal
 import app.lifedata.ui.Fmt
 import app.lifedata.ui.MainActivity
@@ -62,27 +64,28 @@ class SummaryWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val visits = db.visits().allNow(); val tripRows = db.trips().allNow(); val places = db.places().allNow()
         val entries = TimeSpent.entries(visits, tripRows, places)
         val trips = TimeSpent.trips(tripRows)
-        val rollups = Rollups(tree, TimeSpent.days(visits, places))
-        week?.let { weekly(it, entries, trips, tree, rollups) }
-        month?.let { monthly(it, entries, trips, rollups) }
+        val counted = ShownTime(entries, Rollups(tree, TimeSpent.days(visits, places)), tree, emptyList(), db.homeWork().allNow().worked(), db.sleeps().allNow().map { it.toCore() })
+        week?.let { weekly(it, entries, trips, counted) }
+        month?.let { monthly(it, entries, trips, counted) }
         return Result.success()
     }
 
-    private suspend fun weekly(week: LocalDate, entries: List<TimeEntry>, trips: List<TripInfo>, tree: CategoryTree, rollups: Rollups) {
+    private suspend fun weekly(week: LocalDate, entries: List<TimeEntry>, trips: List<TripInfo>, counted: ShownTime) {
+        val rollups = counted.rollups; val tree = counted.tree
         val r = rollups.rangeContaining(week, Period.WEEK)
         val range = r.startMs(rollups.days) to r.endMs(rollups.days)
         // Just installed, or not recording then: there's nothing to say about that week.
         if (entries.none { it.endMs > range.first && it.startMs < range.second }) return
-        val totals = rollups.totals(entries, week, Period.WEEK, upToMs = System.currentTimeMillis())
-        val goals = ctx.let { it as LifeDataApp }.db.goals().allNow().map { it.toGoal() }.map { g -> "" to Goals.progress(g, entries, trips, tree, range) }
+        val totals = rollups.totals(counted.entries, week, Period.WEEK, upToMs = System.currentTimeMillis())
+        val goals = ctx.let { it as LifeDataApp }.db.goals().allNow().map { it.toGoal() }.map { g -> "" to Goals.progress(g, entries, trips, tree, range, counted.entries) }
         val km = Goals.progress(Goal(0, GoalKind.DISTANCE, 1.0), entries, trips, tree, range).value
         val (title, body) = WeeklySummary.text(totals, goals, km, Fmt::duration)
         post(42, title, body, "trends")
         prefs.edit().putString("sentWeek", week.toString()).apply()
     }
 
-    private fun monthly(month: YearMonth, entries: List<TimeEntry>, trips: List<TripInfo>, rollups: Rollups) {
-        val recap = MonthRecap.of(month, entries, trips, rollups, System.currentTimeMillis()) ?: return
+    private fun monthly(month: YearMonth, entries: List<TimeEntry>, trips: List<TripInfo>, counted: ShownTime) {
+        val recap = MonthRecap.of(month, entries, trips, counted.rollups, System.currentTimeMillis(), counted.entries) ?: return
         val body = buildString {
             append("${recap.places} ${if (recap.places == 1) "place" else "places"}, ${recap.newPlaces.size} of them new. Travelled ${Fmt.distance(recap.travelledM)}.")
             recap.changes.firstOrNull()?.let { append(" ${it.category.name} ${if (it.deltaMs > 0) "up" else "down"} ${Fmt.duration(it.deltaMs)} on the month before.") }

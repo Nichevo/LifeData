@@ -122,6 +122,9 @@
             </intent-filter>
         </receiver>
         <receiver
+            android:name=".tracking.HomeWorkReceiver"
+            android:exported="false" />
+        <receiver
             android:name=".widget.DayTimelineWidgetReceiver"
             android:exported="true"
             android:label="@string/widget_daytimeline_label">

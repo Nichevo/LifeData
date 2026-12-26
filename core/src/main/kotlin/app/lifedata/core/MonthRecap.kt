@@ -22,8 +22,8 @@ data class MonthRecap(
     companion object {
         private const val WORTH_SAYING_MS = 3_600_000L
 
-        /** Null when nothing was recorded in [month]. */
-        fun of(month: YearMonth, entries: List<TimeEntry>, trips: List<TripInfo>, rollups: Rollups, now: Long): MonthRecap? {
+        /** Null when nothing was recorded in [month]. What changed is added up from [counted], which has the time you worked from home as Work. */
+        fun of(month: YearMonth, entries: List<TimeEntry>, trips: List<TripInfo>, rollups: Rollups, now: Long, counted: List<TimeEntry> = entries): MonthRecap? {
             val days = rollups.days
             val r = rollups.rangeContaining(month.atDay(1), Period.MONTH)
             val from = r.startMs(days); val to = minOf(r.endMs(days), now)
@@ -41,7 +41,7 @@ data class MonthRecap(
                 month, places.size, places.map { it.placeId }.filter { it !in known },
                 moved.sumOf { it.distanceM }, moved.filter { it.mode == TravelMode.WALKING || it.mode == TravelMode.RUNNING }.sumOf { it.distanceM },
                 if (entries.none { it.endMs > before && it.startMs < from }) emptyList()
-                else rollups.totals(entries, month.atDay(1), Period.MONTH, upToMs = now).filter { abs(it.deltaMs) >= WORTH_SAYING_MS }.sortedByDescending { abs(it.deltaMs) }.take(4),
+                else rollups.totals(counted, month.atDay(1), Period.MONTH, upToMs = now).filter { abs(it.deltaMs) >= WORTH_SAYING_MS }.sortedByDescending { abs(it.deltaMs) }.take(4),
                 places.take(5), moved.maxByOrNull { it.distanceM }?.takeIf { it.distanceM >= 1000 },
             )
         }

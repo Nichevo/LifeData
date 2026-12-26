@@ -16,6 +16,7 @@ An Android app that records where you go and how you spend your time, automatica
 - **Your data, open formats:** everything lives on the phone. Export CSV, GeoJSON or GPX. Import your old Google Timeline. Optional Dropbox sync copies the exports there, plus encrypted backups for each of the last 7 days and 6 months.
 - **Compare any two periods:** an average day in each, side by side: this month and the same time last year, before and after a date, or two trips away.
 - **Sleep apart from Home:** with Health Connect connected, Today, Trends and the widgets show time asleep on its own.
+- **Work from home:** LifeData asks on days you're at home in your work hours, and a yes counts them as Work, also on days split with the office. Past days can be ticked off in a list.
 - **Monthly recap:** last month on one page, with a notification on the 1st and a PDF to keep.
 - **Timesheet:** in, out, desk and away for each day at work, as a CSV or PDF.
 - **Tags:** put a person, a project, a holiday or anything else on visits, trips, whole days and trips away, and see the time for each under Trends.
@@ -33,7 +34,7 @@ Until a release signing key is set up, each build is signed with a throwaway key
 
 Turn these on under **Your data › Feed your own apps**.
 
-**A file each day.** The nightly Dropbox sync writes `/feed/YYYY-MM-DD.json` in LifeData's app folder for each finished day, with any of `minutes` (by top-level group), `visits` and `trips`. Times are the clocks where you were, and `24:00` means it ran past midnight. Visits to private places are left out, and their time is under `Private`.
+**A file each day.** The nightly Dropbox sync writes `/feed/YYYY-MM-DD.json` in LifeData's app folder for each finished day, with any of `minutes` (by top-level group), `visits` and `trips`. Times are the clocks where you were, and `24:00` means it ran past midnight. Hours you worked from home are in `minutes` under Work, while the visit itself stays Home. Visits to private places are left out, and their time is under `Private`.
 
 **A signal on the phone.** LifeData sends a broadcast to each app you choose when you arrive at or leave a place you choose. The action is `app.lifedata.ARRIVED` or `app.lifedata.LEFT`, with the extras `place`, `group` (such as `Social > Friends`), `time` (ISO 8601) and `test` (true for "Send a test"). In Tasker, use the event *Intent Received*. In your own app, declare an exported receiver for those actions.
 

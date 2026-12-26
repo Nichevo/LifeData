@@ -351,6 +351,7 @@ class TrackingService : LifecycleService() {
             app.processor.processWindow(from, now)
             prefs.lastProcessedMs = now
             Signals.settled(this@TrackingService)
+            HomeWorkAsk.check(this@TrackingService)
             WidgetUpdater.updateAll(this@TrackingService)
             app.namer.nameAll()
         }
@@ -364,6 +365,7 @@ class TrackingService : LifecycleService() {
             app.processor.processWindow(prefs.lastProcessedMs.takeIf { it > 0 } ?: (now - 24 * 3_600_000L), now)
             prefs.lastProcessedMs = now
             Signals.settled(this@TrackingService)
+            HomeWorkAsk.check(this@TrackingService)
             WidgetUpdater.updateAll(this@TrackingService)
         }
     }

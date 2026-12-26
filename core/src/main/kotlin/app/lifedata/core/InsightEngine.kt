@@ -54,7 +54,11 @@ class InsightEngine(
     private val now: Long,
     /** Whole journeys, door to door, for the commute. Without them each trip is taken as one. */
     journeys: List<Span>? = null,
+    /** [entries] with the time you worked from home as Work, for time by group. Then [tree] has From home in it too. */
+    counted: List<TimeEntry> = entries,
 ) {
+    private val counted = counted.sortedBy { it.startMs }
+    private val fromHome = this.counted.filter { it.categoryId == HomeWork.ID }
     val visits = entries.filter { it.placeId != null }.sortedBy { it.startMs }
     val trips = entries.filter { it.placeId == null }.sortedBy { it.startMs }
     private val journeys = journeys ?: trips.map { Span(it.startMs, it.endMs) }
@@ -89,9 +93,8 @@ class InsightEngine(
         val dropped = prev.filter { (id, v) -> v.size >= 4 && (cur[id]?.size ?: 0) == 0 && !isHome(v[0]) && !isWork(v[0]) }
             .map { (id, v) -> PlaceCount(id, name(id), 0, 0, v.size) }.sortedByDescending { it.previousVisits }
         val days = month.lengthOfMonth().toLong(); val prevDays = month.minusMonths(1).lengthOfMonth().toLong()
-        val all = visits + trips
         val shifts = tree.roots().map { n ->
-            val inN = all.filter { tree.isWithin(it.categoryId, n.id) }
+            val inN = counted.filter { tree.isWithin(it.categoryId, n.id) }
             val a = inN.sumOf { clip(it, s, t) }; val b = inN.sumOf { clip(it, ps, s) }
             CategoryShift(n.id, n.name, a, b, a / days - b / prevDays)
         }.filter { abs(it.ms - it.previousMs) >= 2 * 3_600_000L && (it.ms > 0 && it.previousMs > 0) }
@@ -199,7 +202,7 @@ class InsightEngine(
     fun routine(weeks: Int = 8): Routine {
         val today = date(now)
         val from = start(today.minusWeeks(weeks.toLong()))
-        val all = (visits + trips).filter { it.endMs > from }
+        val all = counted.filter { it.endMs > from }
         // Only count days we actually have data for, so the routine starts filling in from day one
         // instead of waiting for weeks of history.
         // Days that actually have something recorded (not just days since the first record).
@@ -317,6 +320,7 @@ class InsightEngine(
         val understood = listOfNotNull(what.ifBlank { null }, pName, weekday?.let { "on " + it.name.lowercase().replaceFirstChar { c -> c.uppercase() } + "s" }).joinToString(", ")
 
         return when {
+            cat?.id == HomeWork.ID && placeHit?.value.orEmpty().length < cat.name.length -> workedFromHome(pStart, pEnd, pName, weekday)
             q.contains("commute") -> {
                 val r = routine(); val c = r.commute ?: return Answer("Not enough commutes yet", "I need at least three home-to-work trips in the last ${r.weeks} weeks.", understood = "commute")
                 Answer("${fmtDur(c.avgMs)} on average", "From ${c.trips} home-to-work trips in the last ${r.weeks} weeks." +
@@ -344,18 +348,23 @@ class InsightEngine(
             }
             Regex(" how (much time|long)| hours ").containsMatchIn(q) -> {
                 // Time counts wherever it falls in the period, even if the visit began before it.
-                val mine = visits.filter { if (placeHit != null && placeHit.value == what) it.placeId == placeHit.key else cat != null && tree.isWithin(it.categoryId, cat.id) }
+                val aPlace = placeHit != null && placeHit.value == what
+                fun List<TimeEntry>.asked() = filter { if (aPlace) it.placeId == placeHit!!.key else it.placeId != null && cat != null && tree.isWithin(it.categoryId, cat.id) }
+                // At a place, all the time there counts. In a group, time worked from home is Work's and not Home's.
+                val mine = if (aPlace) visits.asked() else counted.asked()
                 fun within(v: TimeEntry, a: Long, b: Long): Long {
                     if (weekday == null) return clip(v, a, b)
                     var sum = 0L; var d = date(maxOf(v.startMs, a)); val last = date(minOf(v.endMs, b) - 1)
                     while (!d.isAfter(last)) { if (d.dayOfWeek == weekday) sum += clip(v, maxOf(a, start(d)), minOf(b, start(d.plusDays(1)))); d = d.plusDays(1) }
                     return sum
                 }
-                val counted = mine.filter { within(it, pStart, pEnd) > 0 }
-                val ms = counted.sumOf { within(it, pStart, pEnd) }
+                val inside = mine.filter { within(it, pStart, pEnd) > 0 }
+                val ms = inside.sumOf { within(it, pStart, pEnd) }
+                val home = if (!aPlace && cat != null && tree.isWithin(HomeWork.ID, cat.id)) fromHome.sumOf { within(it, pStart, pEnd) } else 0
+                val times = visits.asked().count { within(it, pStart, pEnd) > 0 }
                 val weeks = ((minOf(pEnd, now) - pStart) / (7 * 86_400_000.0)).coerceAtLeast(1.0)
-                Answer(fmtDur(ms), "At $what ${pName ?: "in total"}: about ${fmtDur((ms / weeks).toLong())} a week, over ${counted.size} ${if (counted.size == 1) "visit" else "visits"}.",
-                    seriesFor(counted, pStart, pEnd) { v, a, b -> within(v, maxOf(a, pStart), minOf(b, pEnd)) / 3_600_000.0 }, understood)
+                Answer(fmtDur(ms), "At $what ${pName ?: "in total"}: about ${fmtDur((ms / weeks).toLong())} a week, over $times ${if (times == 1) "visit" else "visits"}." + if (home >= 60_000) " ${fmtDur(home)} of it was from home." else "",
+                    seriesFor(inside, pStart, pEnd) { v, a, b -> within(v, maxOf(a, pStart), minOf(b, pEnd)) / 3_600_000.0 }, understood)
             }
             else -> { // how often / how many times (the default)
                 val weeks = ((minOf(pEnd, now) - pStart) / (7 * 86_400_000.0)).coerceAtLeast(1.0)
@@ -369,6 +378,15 @@ class InsightEngine(
                     seriesFor(target, pStart, pEnd) { v, a, b -> if (v.startMs in a until b) 1.0 else 0.0 }, understood)
             }
         }
+    }
+
+    private fun workedFromHome(from: Long, to: Long, period: String?, weekday: DayOfWeek?): Answer {
+        val mine = fromHome.filter { clip(it, from, minOf(to, now)) > 0 && (weekday == null || zdt(it.startMs).dayOfWeek == weekday) }
+        val on = mine.map { date(it.startMs) }.distinct().size
+        val about = listOfNotNull("working from home", period, weekday?.let { "on " + it.name.lowercase().replaceFirstChar { c -> c.uppercase() } + "s" })
+        return if (mine.isEmpty()) Answer("Not that I know of", "No days marked as worked from home${period?.let { " $it" }.orEmpty()}.", understood = about.joinToString(", "))
+        else Answer(fmtDur(mine.sumOf { clip(it, from, minOf(to, now)) }), "Worked from home on $on ${if (on == 1) "day" else "days"}${period?.let { " $it" }.orEmpty()}.",
+            seriesFor(mine, from, to) { v, a, b -> clip(v, maxOf(a, from), minOf(b, to, now)) / 3_600_000.0 }, about.joinToString(", "))
     }
 
     private fun seriesFor(list: List<TimeEntry>, s: Long, e: Long, value: (TimeEntry, Long, Long) -> Double): List<Pair<String, Double>> {
