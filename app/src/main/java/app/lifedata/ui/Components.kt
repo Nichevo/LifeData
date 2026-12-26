@@ -89,7 +89,7 @@ fun Donut(slices: List<Pair<Color, Float>>, modifier: Modifier = Modifier, strok
 @Composable
 fun TotalRow(
     color: Color, name: String, value: String, trailing: String? = null,
-    trailingColor: Color = Quiet, selected: Boolean = false, onClick: (() -> Unit)? = null,
+    trailingColor: Color = Quiet, selected: Boolean = false, detail: String? = null, onClick: (() -> Unit)? = null,
 ) {
     Row(
         Modifier
@@ -102,7 +102,10 @@ fun TotalRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Dot(color)
-        Text(name, Modifier.weight(1f), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Column(Modifier.weight(1f)) {
+            Text(name, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            detail?.let { Text(it, color = Quiet, fontSize = 12.5.sp) }
+        }
         Text(value, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         trailing?.let { Text(it, Modifier.width(84.dp), color = trailingColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.End) }
     }

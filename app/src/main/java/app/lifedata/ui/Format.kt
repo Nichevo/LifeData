@@ -28,6 +28,12 @@ object Fmt {
     private val time = DateTimeFormatter.ofPattern("h:mm a")
     fun clock(ms: Long, zone: ZoneId): String = time.format(Instant.ofEpochMilli(ms).atZone(zone)).lowercase()
 
+    /** "26 November" */
+    fun day(d: java.time.LocalDate): String = DateTimeFormatter.ofPattern("d MMMM").format(d)
+
+    /** "26 Nov 2026" */
+    fun date(ms: Long, zone: ZoneId): String = DateTimeFormatter.ofPattern("d MMM yyyy").format(Instant.ofEpochMilli(ms).atZone(zone))
+
     /** "today at 3:05 pm", "yesterday at 3:05 pm", "Mon 22 Dec at 3:05 pm" */
     fun dayAndClock(ms: Long, zone: ZoneId, now: Long = System.currentTimeMillis()): String {
         val day = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()

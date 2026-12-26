@@ -14,6 +14,10 @@ An Android app that records where you go and how you spend your time, automatica
 - **Trips away:** nights slept far from home are found by themselves, each with where you stayed, how you got around, photos and notes.
 - **Recording health:** one page says what was recorded and what was missed, what Android allows, and whether your backup really opens.
 - **Your data, open formats:** everything lives on the phone. Export CSV, GeoJSON or GPX. Import your old Google Timeline. Optional Dropbox sync copies the exports there, plus encrypted backups for each of the last 7 days and 6 months.
+- **Compare any two periods:** an average day in each, side by side: this month and the same time last year, before and after a date, or two trips away.
+- **Sleep apart from Home:** with Health Connect connected, Today, Trends and the widgets show time asleep on its own.
+- **Monthly recap:** last month on one page, with a notification on the 1st and a PDF to keep.
+- **Timesheet:** in, out, desk and away for each day at work, as a CSV or PDF.
 - **Feed your own apps:** see below. Both ways are off until you turn them on.
 
 ## Install a test build

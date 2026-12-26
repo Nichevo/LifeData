@@ -131,7 +131,7 @@ fun DataControls(vm: MainViewModel) {
             },
             confirmButton = { TextButton(enabled = typed.trim() == "DELETE", onClick = {
                 vm.io {
-                    vm.repo.deleteEverything(); DropboxSync(context).dataDeleted(); app.lifedata.feed.FeedPrefs(context).placesDeleted(); app.lifedata.processing.Weather.forget(context)
+                    vm.repo.deleteEverything(); DropboxSync(context).dataDeleted(); app.lifedata.feed.FeedPrefs(context).placesDeleted(); app.lifedata.connect.SleepSync.forget(context); vm.setSleepApart(false); app.lifedata.processing.Weather.forget(context)
                     message = "All data deleted."
                 }
                 wipe = false

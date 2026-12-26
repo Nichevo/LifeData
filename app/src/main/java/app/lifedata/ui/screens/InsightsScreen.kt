@@ -79,7 +79,7 @@ private fun t(lt: LocalTime?) = lt?.format(timeFmt)?.lowercase() ?: "–"
 
 @Composable
 fun InsightsScreen(
-    vm: MainViewModel, onOpenDay: (day: LocalDate, timeline: Boolean) -> Unit, onNeedsALook: () -> Unit, onRoute: (from: Long, to: Long) -> Unit, onAway: (moment: Long) -> Unit,
+    vm: MainViewModel, onOpenDay: (day: LocalDate, timeline: Boolean) -> Unit, onNeedsALook: () -> Unit, onRoute: (from: Long, to: Long) -> Unit, onAway: (moment: Long) -> Unit, onMonth: (YearMonth) -> Unit,
 ) {
     val entries by vm.entries.collectAsState()
     val places by vm.places.collectAsState()
@@ -112,7 +112,7 @@ fun InsightsScreen(
             0 -> Feed(vm, e)
             1 -> RoutineView(vm, e, onRoute)
             2 -> HeatView(vm, entries, places)
-            3 -> YearView(vm, e, onOpenDay, onAway)
+            3 -> YearView(vm, e, onOpenDay, onAway, onMonth)
             else -> AskView(e)
         }
         Spacer(Modifier.height(28.dp))
@@ -345,7 +345,7 @@ private fun HeatView(vm: MainViewModel, entries: List<app.lifedata.core.TimeEntr
 private fun yearAnchor(year: Int, today: LocalDate) = if (year == today.year) today else LocalDate.of(year, 12, 31)
 
 @Composable
-private fun YearView(vm: MainViewModel, e: InsightEngine, onOpenDay: (LocalDate, Boolean) -> Unit, onAway: (Long) -> Unit) {
+private fun YearView(vm: MainViewModel, e: InsightEngine, onOpenDay: (LocalDate, Boolean) -> Unit, onAway: (Long) -> Unit, onMonth: (YearMonth) -> Unit) {
     val today = LocalDate.now(vm.zone)
     val thisYear = today.year
     val years = e.visits.map { vm.days.value.date(it.startMs).year }.distinct().sortedDescending().ifEmpty { listOf(thisYear) }
@@ -356,6 +356,17 @@ private fun YearView(vm: MainViewModel, e: InsightEngine, onOpenDay: (LocalDate,
 
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         years.forEach { yr -> FilterChip(selected = yr == year, onClick = { anchor = yearAnchor(yr, today) }, label = { Text("$yr") }) }
+    }
+    // Last month, or the last one of the year being looked at.
+    val month = if (year == thisYear) YearMonth.from(today).minusMonths(1) else YearMonth.of(year, 12)
+    Card(Modifier.padding(top = 6.dp).clickable { onMonth(month) }) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Monthly recap", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("${month.format(DateTimeFormatter.ofPattern("MMMM yyyy"))} on one page, or any other month", color = Quiet, fontSize = 12.5.sp)
+            }
+            Text("›", color = Quiet, fontSize = 18.sp)
+        }
     }
     Spacer(Modifier.height(10.dp))
     DayGridCard(vm, anchor, { anchor = it }, onOpenDay)

@@ -7,7 +7,10 @@ import app.lifedata.core.CategoryTree
 import app.lifedata.core.GoalKind
 import app.lifedata.core.Goals
 import app.lifedata.core.Period
+import app.lifedata.connect.SleepSync
 import app.lifedata.core.Rollups
+import app.lifedata.core.Sleep
+import app.lifedata.data.ShownTime
 import app.lifedata.core.TravelMode
 import app.lifedata.core.TravelStats
 import app.lifedata.data.TimeSpent
@@ -128,10 +131,13 @@ data class WidgetSnapshot(
             // Count the current stay up to now, as the app does.
             val live = if (current != null) entries.map { if (it.placeId == current.placeId && it.endMs == current.endMs) it.copy(endMs = now) else it } else entries
 
-            val rollups = Rollups(tree, days)
+            // Totals and today's strip show sleep apart; places and time out are worked out from the visits themselves.
+            val asleep = if (SleepSync.apart(context)) db.sleeps().allNow().map { it.toCore() } else emptyList()
+            val shown = ShownTime(live, Rollups(tree, days), tree, asleep)
+            val rollups = shown.rollups
             val today = LocalDate.now()
-            val dayTotals = rollups.totals(live, today, Period.DAY, upToMs = now).filter { it.ms > 0 }
-            val weekTotals = rollups.totals(live, today, Period.WEEK, upToMs = now).filter { it.ms > 0 || it.previousMs > 0 }
+            val dayTotals = rollups.totals(shown.entries, today, Period.DAY, upToMs = now).filter { it.ms > 0 }
+            val weekTotals = rollups.totals(shown.entries, today, Period.WEEK, upToMs = now).filter { it.ms > 0 || it.previousMs > 0 }
             val wk = rollups.rangeContaining(today, Period.WEEK)
             val wkRange = wk.startMs(days) to wk.endMs(days)
             val goals = db.goals().allNow().map { it.toGoal() }.map { g ->
@@ -168,9 +174,9 @@ data class WidgetSnapshot(
             val dayStart = days.startOf(today)
             val dayEnd = days.startOf(today.plusDays(1))
             val dayLen = (dayEnd - dayStart).toFloat()
-            fun colorOf(cat: Long) = tree.path(cat).firstOrNull()?.colorArgb ?: tree.byId[cat]?.colorArgb ?: 0xFF9AA0A6
+            fun colorOf(cat: Long) = if (cat == Sleep.ID) Sleep.NODE.colorArgb else tree.path(cat).firstOrNull()?.colorArgb ?: tree.byId[cat]?.colorArgb ?: 0xFF9AA0A6
             val todays = live.filter { it.endMs > dayStart && it.startMs < dayEnd }.sortedBy { it.startMs }
-            val daySegs = todays.map { DaySeg(((maxOf(it.startMs, dayStart) - dayStart) / dayLen), ((minOf(it.endMs, dayEnd, now) - dayStart) / dayLen), colorOf(it.categoryId)) }
+            val daySegs = shown.entries.filter { it.endMs > dayStart && it.startMs < dayEnd }.sortedBy { it.startMs }.map { DaySeg(((maxOf(it.startMs, dayStart) - dayStart) / dayLen), ((minOf(it.endMs, dayEnd, now) - dayStart) / dayLen), colorOf(it.categoryId)) }
                 .filter { it.to > it.from }
             val todayVisitEntries = todays.filter { it.placeId != null }
             val dayVisits = todayVisitEntries.reversed().take(4).map { e ->
@@ -180,7 +186,7 @@ data class WidgetSnapshot(
             val dayTrips = tripRows.filter { it.endMs > dayStart && it.startMs < dayEnd }
             val outMs = { s0: Long, e0: Long -> live.filter { it.placeId == null || !tree.isWithin(it.categoryId, 1L) }
                 .sumOf { (minOf(it.endMs, e0) - maxOf(it.startMs, s0)).coerceAtLeast(0) } }
-            val monthTotals = rollups.totals(live, today, Period.MONTH, upToMs = now).filter { it.ms > 0 || it.previousMs > 0 }
+            val monthTotals = rollups.totals(shown.entries, today, Period.MONTH, upToMs = now).filter { it.ms > 0 || it.previousMs > 0 }
             val weekStart = wk.start
             val outByDay = (0 until 7).map { i ->
                 val d = weekStart.plusDays(i.toLong())

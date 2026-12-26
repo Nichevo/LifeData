@@ -30,7 +30,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lifedata.core.HistoryBar
 import app.lifedata.core.Period
+import app.lifedata.core.Sleep
+import app.lifedata.data.ShownTime
 import app.lifedata.ui.Card
 import app.lifedata.ui.Donut
 import app.lifedata.ui.Fmt
@@ -49,10 +52,11 @@ import java.time.LocalDate
 
 @Composable
 fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPlaces: () -> Unit, onGroup: (Long) -> Unit) {
-    val entries by vm.entries.collectAsState()
-    val rollups by vm.rollups.collectAsState()
+    val time by vm.shownTime.collectAsState()
+    val entries = time.entries; val rollups = time.rollups
     var period by rememberSaveable { mutableStateOf(Period.WEEK) }
-    var selectedCat by rememberSaveable { mutableLongStateOf(2L) }
+    var comparing by rememberSaveable { mutableStateOf(false) }
+    var picked by rememberSaveable { mutableLongStateOf(2L) }
     val today = LocalDate.now(vm.zone)
     val now = System.currentTimeMillis()
     // Null follows today; otherwise a day in the week, month or year being looked back at.
@@ -64,9 +68,20 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
     val earliest = firstMs?.let(rollups.days::date)
     val range = rollups.rangeContaining(date, period)
     val totals = rollups.totals(entries, date, period, upToMs = now)
+    // Fewer nights recorded looks like less sleep and more of the day at home, when it's neither.
+    val nights = remember(time) { Sleep.byDay(time.asleep, rollups.days).keys }
+    fun nightsIn(r: app.lifedata.core.PeriodRange) = nights.count { it >= r.start && it < minOf(r.endExclusive, today.plusDays(1)) }
+    val before = rollups.previous(range, period)
+    val passed = java.time.temporal.ChronoUnit.DAYS.between(range.start, minOf(range.endExclusive, today.plusDays(1)))
+    val nightsNow = nightsIn(range); val nightsBefore = nightsIn(if (range.endExclusive > today) before.copy(endExclusive = minOf(before.endExclusive, before.start.plusDays(passed))) else before)
+    val sameNights = nightsNow == nightsBefore
+    val plain by vm.entries.collectAsState()
+    val changes = if (sameNights) totals else rollups.totals(plain, date, period, upToMs = now)
     val sum = totals.sumOf { it.ms }.coerceAtLeast(1)
     val days = ((minOf(now, range.endMs(rollups.days)) - range.startMs(rollups.days)) / 86_400_000.0).coerceAtLeast(1.0)
-    val tree by vm.tree.collectAsState()
+    val yours by vm.tree.collectAsState()
+    val tree = remember(yours, time) { if (time.asleep.isEmpty()) yours else Sleep.tree(yours) }
+    val selectedCat = picked.takeIf { it in tree.byId } ?: 2L
     val bars = rollups.barsAround(entries.filter { tree.isWithin(it.categoryId, selectedCat) }, date, today, period)
     val selected = tree.byId[selectedCat]
 
@@ -76,7 +91,8 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
             androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Search, null)
             Text("  Search all places and all-time totals")
         }
-        PeriodPicker(period) { period = it }
+        PeriodPicker(period.takeUnless { comparing }, extra = "Compare", onExtra = { comparing = true }) { period = it; comparing = false }
+        if (comparing) { CompareView(vm); return@Column }
         PeriodStepper(rollups, period, date, today, earliest, ::show)
 
         Card(Modifier.padding(top = 12.dp)) {
@@ -85,7 +101,7 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Your average day, ${names.during}", color = Quiet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     totals.firstOrNull { it.ms > 0 }?.let { Text("Most time: ${it.category.name}, ${Fmt.duration((it.ms / days).toLong())} a day", color = Ink, fontSize = 14.sp) }
-                    totals.filter { it.previousMs > 0 || it.ms > 0 }.maxByOrNull { kotlin.math.abs(it.deltaMs) }?.takeIf { it.deltaMs != 0L }?.let {
+                    changes.filter { it.previousMs > 0 || it.ms > 0 }.maxByOrNull { kotlin.math.abs(it.deltaMs) }?.takeIf { kotlin.math.abs(it.deltaMs) >= 60_000 }?.let {
                         Text("Biggest change: ${it.category.name} ${if (it.deltaMs > 0) "up" else "down"} ${Fmt.duration(it.deltaMs)} on ${names.previous}", color = Ink, fontSize = 14.sp)
                     }
                 }
@@ -97,10 +113,10 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
                 TotalRow(
                     Fmt.color(t.category.colorArgb), t.category.name, Fmt.duration(t.ms), Fmt.delta(t.deltaMs),
                     trailingColor = if (t.deltaMs >= 0) Color(0xFF1D6FB8) else Color(0xFFB5531A),
-                    selected = t.category.id == selectedCat, onClick = { selectedCat = t.category.id },
+                    selected = t.category.id == selectedCat, onClick = { picked = t.category.id },
                 )
             }
-            Text("Compared with ${names.comparedWith}", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Quiet, fontSize = 12.sp)
+            Text("Compared with ${names.comparedWith}." + if (sameNights) "" else " Sleep was recorded for $nightsNow ${if (nightsNow == 1) "night" else "nights"}, against $nightsBefore. The rest count as Home.", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Quiet, fontSize = 12.sp)
         }
 
         Card(Modifier.padding(top = 12.dp)) {
@@ -111,14 +127,41 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
             }
         }
 
-        OutlinedButton(
+        if (time.asleep.isNotEmpty()) SleepCard(time, date, today, period, ::show)
+
+        if (selectedCat != Sleep.ID) OutlinedButton(
             onClick = { onDrill(period.name, date.toEpochDay(), selectedCat) },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 12.dp),
         ) { Text("Drill into ${selected?.name ?: "category"}: groups, places, visits") }
-        selected?.let { androidx.compose.material3.TextButton(onClick = { onGroup(it.id) }, modifier = Modifier.fillMaxWidth()) { Text("Change ${it.name}: its name, colour or places") } }
+        selected?.takeIf { it.id != Sleep.ID }?.let { androidx.compose.material3.TextButton(onClick = { onGroup(it.id) }, modifier = Modifier.fillMaxWidth()) { Text("Change ${it.name}: its name, colour or places") } }
 
         TravelCard(vm, period, date)
         GoalsCard(vm)
         androidx.compose.foundation.layout.Spacer(Modifier.height(24.dp))
     }
 }
+
+/** The usual night, wherever it was slept, period by period. */
+@Composable
+private fun SleepCard(time: ShownTime, date: LocalDate, today: LocalDate, period: Period, onPick: (LocalDate) -> Unit) {
+    val rollups = time.rollups
+    val nights = remember(time) { Sleep.byDay(time.asleep, rollups.days) }
+    val bars = rollups.barsAround(emptyList(), date, today, period).map { b ->
+        HistoryBar(b.range, Sleep.average(nights, b.range) ?: 0, nights.keys.count { it >= b.range.start && it < b.range.endExclusive })
+    }
+    val range = rollups.rangeContaining(date, period)
+    val here = Sleep.average(nights, range); val before = Sleep.average(nights, rollups.previous(range, period))
+    val names = rollups.names(period, date, today)
+    Card(Modifier.padding(top = 12.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            HistoryChart("Asleep, average night", bars, date, today, period, rollups, Fmt.color(Sleep.NODE.colorArgb), time.asleep.first().startMs, onPick = onPick)
+            Row(Modifier.padding(top = 8.dp)) {
+                Text("${if (names.isCurrent) names.ago else names.title}: ${here?.let(Fmt::duration) ?: "nothing recorded"}", Modifier.weight(1f), color = Ink, fontSize = 14.sp)
+                if (here != null && before != null) Text(Fmt.delta(here - before), color = deltaColor(here - before), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Text("Every night sleep was recorded, at home or away", color = Quiet, fontSize = 12.sp)
+        }
+    }
+}
+
+internal fun deltaColor(ms: Long) = if (ms >= 0) Color(0xFF1D6FB8) else Color(0xFFB5531A)
