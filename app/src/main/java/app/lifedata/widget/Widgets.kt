@@ -110,8 +110,8 @@ private fun tinyDelta(ms: Long): String {
     val mins = abs(ms) / 60_000
     return when { mins < 60 -> "${mins}m"; mins < 600 -> "%.1fh".format(mins / 60.0); else -> "${mins / 60}h" }
 }
-private fun signed(ms: Long) = if (abs(ms) < 60_000) "same" else (if (ms > 0) "+" else "−") + tinyDelta(ms)
-private fun deltaColor(ms: Long) = if (abs(ms) < 60_000) Quiet else if (ms > 0) Up else Down
+private fun signed(ms: Long?) = if (ms == null) "–" else if (abs(ms) < 60_000) "same" else (if (ms > 0) "+" else "−") + tinyDelta(ms)
+private fun deltaColor(ms: Long?) = if (ms == null || abs(ms) < 60_000) Quiet else if (ms > 0) Up else Down
 
 /** Today as one colour strip, with a dark marker at now. */
 private fun dayStrip(segs: List<DaySeg>, nowFrac: Float, w: Int = 900, h: Int = 48): Bitmap {
@@ -240,8 +240,8 @@ class WeekWidget : LifeWidget(DpSize(250.dp, 180.dp)) {
                         Text(w.name, GlanceModifier.defaultWeight(), style = TextStyle(color = Ink, fontSize = 12.5.sp), maxLines = 1)
                         Text(Fmt.duration(w.ms), style = TextStyle(color = Ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold))
                         Text(
-                            if (abs(w.deltaMs) < 60_000) "  same" else (if (w.deltaMs > 0) "  +" else "  −") + Fmt.duration(w.deltaMs),
-                            style = TextStyle(color = if (w.deltaMs >= 0) Up else Down, fontSize = 11.5.sp),
+                            w.deltaMs.let { if (it == null) "  –" else if (abs(it) < 60_000) "  same" else (if (it > 0) "  +" else "  −") + Fmt.duration(it) },
+                            style = TextStyle(color = deltaColor(w.deltaMs), fontSize = 11.5.sp),
                         )
                     }
                     LinearProgressIndicator(w.ms.toFloat() / max, GlanceModifier.fillMaxWidth().height(6.dp), color = c(w.color), backgroundColor = Track)
@@ -294,7 +294,7 @@ class TravelWidget : LifeWidget(DpSize(250.dp, 110.dp)) {
                     Column(GlanceModifier.defaultWeight()) {
                         Text("%.0f km".format(t.km), style = TextStyle(color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold))
                         Text(t.mode.lowercase(), style = TextStyle(color = Quiet, fontSize = 12.sp))
-                        Text((if (t.deltaKm >= 0) "+" else "−") + "%.0f km".format(abs(t.deltaKm)), style = TextStyle(color = if (t.deltaKm >= 0) Up else Down, fontSize = 11.5.sp))
+                        t.deltaKm?.let { Text((if (it >= 0) "+" else "−") + "%.0f km".format(abs(it)), style = TextStyle(color = if (it >= 0) Up else Down, fontSize = 11.5.sp)) }
                     }
                 }
             }
@@ -459,13 +459,13 @@ class WeekGlanceWidget : LifeWidget(DpSize(250.dp, 110.dp)) {
                             Spacer(GlanceModifier.width(4.dp))
                             Text(short(w.ms), style = TextStyle(color = Ink, fontSize = 11.sp, fontWeight = FontWeight.Bold), maxLines = 1)
                             Text(signed(w.deltaMs), GlanceModifier.width(36.dp), style = TextStyle(color = deltaColor(w.deltaMs), fontSize = 10.sp, textAlign = TextAlign.End), maxLines = 1)
-                            val m = month[w.name]?.deltaMs ?: 0L
+                            val m = month[w.name].let { if (it == null) 0L else it.deltaMs }
                             Text(signed(m), GlanceModifier.width(36.dp), style = TextStyle(color = deltaColor(m), fontSize = 10.sp, textAlign = TextAlign.End), maxLines = 1)
                         }
                     }
                 }
                 Spacer(GlanceModifier.defaultWeight())
-                Text("%.0f km travelled (${if (s.weekKmDelta >= 0) "+" else "−"}%.0f) · ${s.weekPlaces} places".format(s.weekKm, abs(s.weekKmDelta)),
+                Text("%.0f km travelled".format(s.weekKm) + (s.weekKmDelta?.let { (if (it >= 0) " (+" else " (−") + "%.0f)".format(abs(it)) } ?: "") + " · ${s.weekPlaces} places",
                     style = TextStyle(color = Quiet, fontSize = 10.sp), maxLines = 1)
             }
         }

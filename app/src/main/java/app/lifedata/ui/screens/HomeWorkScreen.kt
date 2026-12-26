@@ -3,6 +3,7 @@ package app.lifedata.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -72,6 +73,7 @@ private fun hours(startMin: Int, endMin: Int) = "${clock(startMin)} to ${clock(e
 private fun nameOf(d: LocalDate, today: LocalDate) = if (d.year == today.year) d.format(dateFmt) else d.format(dateFmt) + " ${d.year}"
 
 /** Your usual work hours, the days that could have been from home, and the ones you've counted. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeWorkScreen(vm: MainViewModel, onBack: () -> Unit) {
     val usual by vm.workHours.collectAsState()
@@ -185,6 +187,7 @@ fun HomeWorkScreen(vm: MainViewModel, onBack: () -> Unit) {
 }
 
 /** On Today: what's counted as worked from home that day, or the question if it could have been. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeWorkCard(vm: MainViewModel, day: LocalDate) {
     val said by vm.homeWork.collectAsState()

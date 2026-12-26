@@ -68,16 +68,8 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
     val firstMs = remember(entries) { entries.minOfOrNull { it.startMs } }
     val earliest = firstMs?.let(rollups.days::date)
     val range = rollups.rangeContaining(date, period)
-    val totals = rollups.totals(entries, date, period, upToMs = now)
-    // Fewer nights recorded looks like less sleep and more of the day at home, when it's neither.
-    val nights = remember(time) { Sleep.byDay(time.asleep, rollups.days).keys }
-    fun nightsIn(r: app.lifedata.core.PeriodRange) = nights.count { it >= r.start && it < minOf(r.endExclusive, today.plusDays(1)) }
-    val before = rollups.previous(range, period)
-    val passed = java.time.temporal.ChronoUnit.DAYS.between(range.start, minOf(range.endExclusive, today.plusDays(1)))
-    val nightsNow = nightsIn(range); val nightsBefore = nightsIn(if (range.endExclusive > today) before.copy(endExclusive = minOf(before.endExclusive, before.start.plusDays(passed))) else before)
-    val sameNights = nightsNow == nightsBefore
-    val counted by vm.counted.collectAsState()
-    val changes = if (sameNights) totals else rollups.totals(counted.entries, date, period, upToMs = now)
+    val matched = rollups.matched(entries, date, period, now)
+    val totals = rollups.totals(entries, date, period, upToMs = now, matched = matched)
     val sum = totals.sumOf { it.ms }.coerceAtLeast(1)
     val days = ((minOf(now, range.endMs(rollups.days)) - range.startMs(rollups.days)) / 86_400_000.0).coerceAtLeast(1.0)
     val tree = time.tree
@@ -102,8 +94,9 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Your average day, ${names.during}", color = Quiet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     totals.firstOrNull { it.ms > 0 }?.let { Text("Most time: ${it.category.name}, ${Fmt.duration((it.ms / days).toLong())} a day", color = Ink, fontSize = 14.sp) }
-                    changes.filter { it.previousMs > 0 || it.ms > 0 }.maxByOrNull { kotlin.math.abs(it.deltaMs) }?.takeIf { kotlin.math.abs(it.deltaMs) >= 60_000 }?.let {
-                        Text("Biggest change: ${it.category.name} ${if (it.deltaMs > 0) "up" else "down"} ${Fmt.duration(it.deltaMs)} on ${names.previous}", color = Ink, fontSize = 14.sp)
+                    // Per day too, like the line above it. The rows below have the whole change.
+                    totals.mapNotNull { t -> t.deltaMs?.let { t.category.name to (it / matched.days).toLong() } }.maxByOrNull { kotlin.math.abs(it.second) }?.takeIf { kotlin.math.abs(it.second) >= 60_000 }?.let { (name, ms) ->
+                        Text("Biggest change: $name ${if (ms > 0) "up" else "down"} ${Fmt.duration(ms)} a day on ${names.previous}", color = Ink, fontSize = 14.sp)
                     }
                 }
             }
@@ -113,11 +106,11 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
             totals.forEach { t ->
                 TotalRow(
                     Fmt.color(t.category.colorArgb), t.category.name, Fmt.duration(t.ms), Fmt.delta(t.deltaMs),
-                    trailingColor = if (t.deltaMs >= 0) More else Less,
+                    trailingColor = deltaColor(t.deltaMs),
                     selected = t.category.id == selectedCat, detail = fromHomeWords(t.category.id, t.ms, fromHome), onClick = { picked = t.category.id },
                 )
             }
-            Text("Compared with ${names.comparedWith}." + if (sameNights) "" else " Sleep was recorded for $nightsNow ${if (nightsNow == 1) "night" else "nights"}, against $nightsBefore. The rest count as Home.", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Quiet, fontSize = 12.sp)
+            Text(matched.words(names, Fmt::duration), Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Quiet, fontSize = 12.sp)
         }
 
         Card(Modifier.padding(top = 12.dp)) {
@@ -173,4 +166,4 @@ internal fun fromHomeWords(categoryId: Long, ms: Long, fromHomeMs: Long): String
     else -> "${Fmt.duration(fromHomeMs)} of it from home"
 }
 
-internal fun deltaColor(ms: Long) = if (ms >= 0) More else Less
+internal fun deltaColor(ms: Long?) = if (ms == null) Quiet else if (ms >= 0) More else Less

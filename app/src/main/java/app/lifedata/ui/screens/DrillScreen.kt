@@ -99,12 +99,13 @@ fun DrillScreen(
                 val mine = entries.filter { tree.isWithin(it.categoryId, categoryId) }
                 HistoryChart("Per ${period.name.lowercase()}, last ${historyCount(period)}", rollups.barsAround(mine, date, today, period), date, today, period, rollups,
                     Fmt.color(node.colorArgb), entries.minOfOrNull { it.startMs }) { day = it.toEpochDay() }
-                val was = rollups.totals(entries, date, period, parentId = node.parentId, upToMs = now).firstOrNull { it.category.id == categoryId }
+                val matched = rollups.matched(entries, date, period, now)
+                val was = rollups.totals(entries, date, period, parentId = node.parentId, upToMs = now, matched = matched).firstOrNull { it.category.id == categoryId }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     Text("${if (names.isCurrent) names.ago else names.title}: ${Fmt.duration(drill.totalMs)}", Modifier.weight(1f), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    was?.let { Text(Fmt.delta(it.deltaMs), color = if (it.deltaMs >= 0) More else Less, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                    was?.let { Text(Fmt.delta(it.deltaMs), color = deltaColor(it.deltaMs), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
                 }
-                Text("Compared with ${names.comparedWith}." + if (sleepApart && categoryId == app.lifedata.core.CategoryTree.HOME_ID) " Time asleep is included here." else "", color = Quiet, fontSize = 12.sp)
+                Text(matched.words(names, Fmt::duration) + if (sleepApart && categoryId == app.lifedata.core.CategoryTree.HOME_ID) " Time asleep is included here." else "", color = Quiet, fontSize = 12.sp)
             }
         }
 

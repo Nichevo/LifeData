@@ -88,7 +88,7 @@ class SummaryWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val recap = MonthRecap.of(month, entries, trips, counted.rollups, System.currentTimeMillis(), counted.entries) ?: return
         val body = buildString {
             append("${recap.places} ${if (recap.places == 1) "place" else "places"}, ${recap.newPlaces.size} of them new. Travelled ${Fmt.distance(recap.travelledM)}.")
-            recap.changes.firstOrNull()?.let { append(" ${it.category.name} ${if (it.deltaMs > 0) "up" else "down"} ${Fmt.duration(it.deltaMs)} on the month before.") }
+            recap.changes.firstOrNull()?.let { val ms = it.deltaMs ?: 0; append(" ${it.category.name} ${if (ms > 0) "up" else "down"} ${Fmt.duration(ms)} on the month before.") }
         }
         post(44, "Your ${month.format(DateTimeFormatter.ofPattern("MMMM"))} in LifeData", body, "insights/month/$month")
         prefs.edit().putString("sentMonth", month.toString()).apply()

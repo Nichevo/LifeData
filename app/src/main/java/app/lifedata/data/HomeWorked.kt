@@ -53,7 +53,7 @@ class ShownTime(
     val entries: List<TimeEntry> = Sleep.split(HomeWork.split(entries, working, tree), asleep, tree)
     /** Your groups, with the ones that are only for show. */
     val tree: CategoryTree = tree.let { if (worked.isEmpty()) it else HomeWork.tree(it) }.let { if (asleep.isEmpty()) it else Sleep.tree(it) }
-    val rollups: Rollups = if (asleep.isEmpty() && worked.isEmpty()) rollups else Rollups(this.tree, rollups.days)
+    val rollups: Rollups = if (asleep.isEmpty() && worked.isEmpty()) rollups else Rollups(this.tree, rollups.days, asleep = asleep)
 
     /** Time worked from home in [from] until [to]. */
     fun fromHomeMs(from: Long, to: Long): Long = entries.filter { it.categoryId == HomeWork.ID }.sumOf { (minOf(it.endMs, to) - maxOf(it.startMs, from)).coerceAtLeast(0) }

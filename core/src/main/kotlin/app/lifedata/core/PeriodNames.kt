@@ -51,19 +51,19 @@ class PeriodNames(val period: Period, private val range: PeriodRange, private va
         else -> "in $title"
     }
 
-    /** What the changes are measured against: "the same point last month", "all of October" */
+    /** What the changes are measured against: "the same point last month", "the same days of October" */
     val comparedWith: String = when {
         isCurrent -> "the same point " + if (period == Period.DAY) "yesterday" else "last $word"
         period == Period.DAY -> "the day before"
         period == Period.WEEK -> "the week before"
-        period == Period.MONTH -> "all of " + before.format(DateTimeFormatter.ofPattern("MMMM"))
-        else -> "all of ${before.year}"
+        period == Period.MONTH -> "the same days of " + before.format(DateTimeFormatter.ofPattern("MMMM"))
+        else -> "the same days of ${before.year}"
     }
 
     /** "last month", "October" */
     val previous: String = when {
         isCurrent -> if (period == Period.DAY) "yesterday" else "last $word"
-        period == Period.MONTH || period == Period.YEAR -> comparedWith.removePrefix("all of ")
+        period == Period.MONTH || period == Period.YEAR -> comparedWith.removePrefix("the same days of ")
         else -> comparedWith
     }
 

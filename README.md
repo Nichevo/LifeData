@@ -3,7 +3,7 @@
 An Android app that records where you go and how you spend your time, automatically, and keeps the data yours.
 
 - **Automatic timeline:** visits and trips from GPS, with walking, driving and cycling detected.
-- **Where the time went:** a daily donut that rolls up into week, month and year totals, with the change against the previous period and a chart of each category over time.
+- **Where the time went:** a daily donut that rolls up into week, month and year totals, with the change against the previous period, over the hours recorded in both, and a chart of each category over time.
 - **Drill down and fix things:** Shopping › Supermarkets › each supermarket › each visit. Reclassify a visit or a whole place, rename, merge places, or mark a private zone.
 - **Your own groups:** rename, recolour, add, move or delete them, and file any number of places at once.
 - **Correct a trip once:** say you always cycle between home and the gym, and LifeData stops asking.

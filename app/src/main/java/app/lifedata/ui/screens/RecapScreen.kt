@@ -193,7 +193,7 @@ private fun pdf(r: MonthRecap, longest: Longest?, places: Map<Long, PlaceEntity>
     figures(figures(r))
     if (r.changes.isNotEmpty()) {
         heading("What changed since " + r.month.minusMonths(1).format(DateTimeFormatter.ofPattern("MMMM")))
-        r.changes.forEach { row(it.category.name, "${Fmt.duration(it.ms)}, ${if (it.deltaMs > 0) "up" else "down"} ${Fmt.duration(it.deltaMs)}", it.category.colorArgb) }
+        r.changes.forEach { val ms = it.deltaMs ?: 0; row(it.category.name, "${Fmt.duration(it.ms)}, ${if (ms > 0) "up" else "down"} ${Fmt.duration(ms)}", it.category.colorArgb) }
     }
     heading("Top places")
     r.top.forEachIndexed { i, t -> row("${i + 1}. ${name(t.placeId)}, ${times(t)}", Fmt.duration(t.ms)) }

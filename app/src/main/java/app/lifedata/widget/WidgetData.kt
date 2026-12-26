@@ -23,9 +23,9 @@ import app.lifedata.ui.screens.modeName
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-data class Slice(val name: String, val color: Long, val ms: Long, val deltaMs: Long = 0)
+data class Slice(val name: String, val color: Long, val ms: Long, /** Null when there's nothing to compare with. */ val deltaMs: Long? = 0)
 data class GoalRow(val label: String, val value: String, val fraction: Float, val met: Boolean, val color: Long)
-data class TravelRow(val mode: String, val km: Double, val deltaKm: Double)
+data class TravelRow(val mode: String, val km: Double, val deltaKm: Double?)
 /** A coloured stretch of today's strip, as fractions of the day. */
 data class DaySeg(val from: Float, val to: Float, val color: Long)
 data class VisitRow(val name: String, val startMs: Long, val ms: Long, val now: Boolean, val color: Long)
@@ -60,7 +60,7 @@ data class WidgetSnapshot(
     /** Hours out of home for each day of this week, Monday first; null for days to come. */
     val outByDay: List<Float?> = emptyList(),
     val weekKm: Double = 0.0,
-    val weekKmDelta: Double = 0.0,
+    val weekKmDelta: Double? = 0.0,
     val weekPlaces: Int = 0,
 ) {
     companion object {
@@ -166,7 +166,7 @@ data class WidgetSnapshot(
             val mo = rollups.rangeContaining(today, Period.MONTH)
             val prevMo = rollups.previous(mo, Period.MONTH)
             val elapsed = now - mo.startMs(days)
-            val modes = TravelStats.byMode(trips, mo.startMs(days) to now, prevMo.startMs(days) to prevMo.startMs(days) + elapsed)
+            val modes = TravelStats.byMode(trips, mo.startMs(days) to now, prevMo.startMs(days) to prevMo.startMs(days) + elapsed, rollups.matched(shown.entries, today, Period.MONTH, now))
             val placeIds = live.filter { it.placeId != null && it.endMs > mo.startMs(days) }.mapNotNull { it.placeId }.toSet()
             val towns = placeIds.mapNotNull { places[it]?.city?.takeIf { c -> c.isNotBlank() } }.toSet().size
 
@@ -197,9 +197,8 @@ data class WidgetSnapshot(
                 }
             }
             val wkStartMs = wkRange.first
-            val prevWkStart = wkStartMs - 7 * 86_400_000L
             val weekKm = tripRows.filter { it.startMs >= wkStartMs }.sumOf { it.distanceM } / 1000
-            val prevWeekKm = tripRows.filter { it.startMs >= prevWkStart && it.startMs < prevWkStart + (now - wkStartMs) }.sumOf { it.distanceM } / 1000
+            val weekKmDelta = rollups.matched(shown.entries, today, Period.WEEK, now).changeM(trips)?.div(1000)
 
             return WidgetSnapshot(
                 daySegs = daySegs,
@@ -211,7 +210,7 @@ data class WidgetSnapshot(
                 monthTotals = monthTotals.map { Slice(it.category.name, it.category.colorArgb, it.ms, it.deltaMs) },
                 outByDay = outByDay,
                 weekKm = weekKm,
-                weekKmDelta = weekKm - prevWeekKm,
+                weekKmDelta = weekKmDelta,
                 weekPlaces = live.filter { it.placeId != null && it.endMs > wkStartMs }.mapNotNull { it.placeId }.toSet().size,
                 nowPlace = current?.let { places[it.placeId]?.name },
                 nowCategory = curCat?.let { c -> tree.path(c).joinToString(" › ") { it.name } },
@@ -226,7 +225,7 @@ data class WidgetSnapshot(
                 month = month,
                 monthFirstWeekday = first.dayOfWeek.value,
                 travel = modes.filter { it.mode != TravelMode.UNKNOWN || it.distanceM > 0 }.take(3)
-                    .map { TravelRow(modeName(it.mode), it.distanceM / 1000, (it.distanceM - it.previousDistanceM) / 1000) },
+                    .map { TravelRow(modeName(it.mode), it.distanceM / 1000, it.deltaM?.div(1000)) },
                 towns = towns,
                 longestKm = trips.filter { it.startMs >= mo.startMs(days) }.maxOfOrNull { it.distanceM / 1000 } ?: 0.0,
             )

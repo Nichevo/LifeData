@@ -203,9 +203,8 @@ fun TravelCard(vm: MainViewModel, period: Period, date: LocalDate) {
     val cur = rollups.rangeContaining(date, period)
     val prev = rollups.previous(cur, period)
     val curEnd = minOf(now, cur.endMs(rollups.days))
-    // A finished period is compared with all of the one before.
     val prevEnd = if (names.isCurrent) prev.startMs(rollups.days) + curEnd - cur.startMs(rollups.days) else prev.endMs(rollups.days)
-    val modes = TravelStats.byMode(trips, cur.startMs(rollups.days) to curEnd, prev.startMs(rollups.days) to prevEnd)
+    val modes = TravelStats.byMode(trips, cur.startMs(rollups.days) to curEnd, prev.startMs(rollups.days) to prevEnd, rollups.matched(entries, date, period, now))
     val placeIds = entries.filter { it.placeId != null && it.endMs > cur.startMs(rollups.days) && it.startMs < curEnd }.map { it.placeId!! }.toSet()
     val visited = places.filter { it.id in placeIds }
     val towns = visited.mapNotNull { it.city?.takeIf { c -> c.isNotBlank() } }.toSet()
@@ -216,7 +215,7 @@ fun TravelCard(vm: MainViewModel, period: Period, date: LocalDate) {
     Card {
         if (modes.isEmpty()) Text("No trips recorded yet.", Modifier.padding(14.dp), color = Quiet)
         modes.forEach { m ->
-            val diff = (m.distanceM - m.previousDistanceM) / 1000
+            val diff = m.deltaM?.div(1000)
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(modeName(m.mode), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -224,8 +223,8 @@ fun TravelCard(vm: MainViewModel, period: Period, date: LocalDate) {
                 }
                 Text(Fmt.distance(m.distanceM), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (kotlin.math.abs(diff) < 0.5) "same" else (if (diff > 0) "▲ " else "▼ ") + "%.0f km".format(kotlin.math.abs(diff)),
-                    Modifier.padding(start = 10.dp), color = if (diff >= 0) More else Less, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    if (diff == null) "–" else if (kotlin.math.abs(diff) < 0.5) "same" else (if (diff > 0) "▲ " else "▼ ") + "%.0f km".format(kotlin.math.abs(diff)),
+                    Modifier.padding(start = 10.dp), color = if (diff == null) Quiet else if (diff >= 0) More else Less, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 )
             }
         }
@@ -236,6 +235,6 @@ fun TravelCard(vm: MainViewModel, period: Period, date: LocalDate) {
         }
         if (extra.isNotEmpty()) Text(extra.joinToString(" · ").replaceFirstChar { it.uppercase() }, Modifier.padding(horizontal = 14.dp, vertical = 8.dp), color = Quiet, fontSize = 13.sp)
         if (towns.isNotEmpty()) Text(towns.sorted().joinToString(", "), Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp), color = Ink, fontSize = 13.sp)
-        Text("Change compared with ${names.comparedWith}", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Quiet, fontSize = 12.sp)
+        Text("Change compared with ${names.comparedWith}, over the hours recorded in both", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Quiet, fontSize = 12.sp)
     }
 }

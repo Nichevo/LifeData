@@ -14,7 +14,7 @@ data class MonthRecap(
     /** Places you'd never been to before, the ones you spent longest at first. */
     val newPlaces: List<Long>,
     val travelledM: Double, val footM: Double,
-    /** What changed most since the month before, biggest change first. Empty if nothing was recorded then. */
+    /** What changed most since the month before, over the hours recorded in both, biggest change first. Empty if there were none. */
     val changes: List<CategoryTotal>,
     val top: List<RecapPlace>,
     val longest: TripInfo?,
@@ -41,7 +41,7 @@ data class MonthRecap(
                 month, places.size, places.map { it.placeId }.filter { it !in known },
                 moved.sumOf { it.distanceM }, moved.filter { it.mode == TravelMode.WALKING || it.mode == TravelMode.RUNNING }.sumOf { it.distanceM },
                 if (entries.none { it.endMs > before && it.startMs < from }) emptyList()
-                else rollups.totals(counted, month.atDay(1), Period.MONTH, upToMs = now).filter { abs(it.deltaMs) >= WORTH_SAYING_MS }.sortedByDescending { abs(it.deltaMs) }.take(4),
+                else rollups.totals(counted, month.atDay(1), Period.MONTH, upToMs = now).filter { abs(it.deltaMs ?: 0) >= WORTH_SAYING_MS }.sortedByDescending { abs(it.deltaMs ?: 0) }.take(4),
                 places.take(5), moved.maxByOrNull { it.distanceM }?.takeIf { it.distanceM >= 1000 },
             )
         }

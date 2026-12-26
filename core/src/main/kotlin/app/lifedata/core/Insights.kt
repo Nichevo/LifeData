@@ -45,11 +45,11 @@ object PlaceStatsCalc {
 /** A trip as the stats need it. */
 data class TripInfo(val startMs: Long, val endMs: Long, val distanceM: Double, val mode: TravelMode)
 
-data class ModeTotal(val mode: TravelMode, val distanceM: Double, val ms: Long, val trips: Int, val previousDistanceM: Double)
+data class ModeTotal(val mode: TravelMode, val distanceM: Double, val ms: Long, val trips: Int, val previousDistanceM: Double, /** The change over the hours recorded in both periods. Null when there are none. */ val deltaM: Double?)
 
 object TravelStats {
     /** Distance and time per travel mode inside [range], with the same span of the previous period. */
-    fun byMode(trips: List<TripInfo>, cur: Pair<Long, Long>, prev: Pair<Long, Long>): List<ModeTotal> {
+    fun byMode(trips: List<TripInfo>, cur: Pair<Long, Long>, prev: Pair<Long, Long>, matched: Matched): List<ModeTotal> {
         fun share(t: TripInfo, r: Pair<Long, Long>): Double {
             val len = (t.endMs - t.startMs).coerceAtLeast(1)
             val o = (minOf(t.endMs, r.second) - maxOf(t.startMs, r.first)).coerceAtLeast(0)
@@ -64,6 +64,7 @@ object TravelStats {
                 ms = inCur.sumOf { (t, f) -> ((t.endMs - t.startMs) * f).toLong() },
                 trips = inCur.size,
                 previousDistanceM = mine.sumOf { it.distanceM * share(it, prev) },
+                deltaM = matched.changeM(mine),
             )
         }.filter { it.distanceM > 0 || it.previousDistanceM > 0 }.sortedByDescending { it.distanceM }
     }
@@ -131,12 +132,12 @@ object WeeklySummary {
 
     fun text(totals: List<CategoryTotal>, goals: List<Pair<String, GoalProgress>>, distanceKm: Double, fmt: (Long) -> String): Pair<String, String> {
         val top = totals.filter { it.ms > 0 }.sortedByDescending { it.ms }
-        val change = totals.filter { it.ms > 0 || it.previousMs > 0 }.maxByOrNull { kotlin.math.abs(it.deltaMs) }
-            ?.takeIf { kotlin.math.abs(it.deltaMs) >= 30 * 60_000L }
+        val change = totals.mapNotNull { t -> t.deltaMs?.let { t.category.name to it } }.maxByOrNull { kotlin.math.abs(it.second) }
+            ?.takeIf { kotlin.math.abs(it.second) >= 30 * 60_000L }
         val title = top.firstOrNull { it.category.id != CategoryTree.DEFAULTS.first().id }?.let { "Your week: ${fmt(it.ms)} at ${it.category.name}" }
             ?: "Your week in LifeData"
         val lines = buildList {
-            change?.let { add("${it.category.name} ${if (it.deltaMs > 0) "up" else "down"} ${fmt(kotlin.math.abs(it.deltaMs))} on the week before.") }
+            change?.let { (name, ms) -> add("$name ${if (ms > 0) "up" else "down"} ${fmt(kotlin.math.abs(ms))} on the week before.") }
             if (goals.isNotEmpty()) add("Goals met: ${goals.count { it.second.met }} of ${goals.size}.")
             if (distanceKm >= 1) add("Travelled %.0f km.".format(distanceKm))
         }
