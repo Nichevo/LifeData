@@ -524,6 +524,8 @@ class Repository(val db: AppDatabase) {
         db.activities().deleteBetween(fromMs, toMs)
         db.sleeps().deleteBetween(fromMs, toMs)
         db.journeyMarks().allNow().filter { it.endMs > fromMs && it.startMs < toMs }.forEach { db.journeyMarks().delete(it.id) }
+        val date = java.time.Instant.ofEpochMilli(day.startMs + day.ms / 2).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay()
+        db.homeWork().allNow().filter { it.day == date }.forEach { db.homeWork().delete(it.id) }
         db.removed().insertAll(listOf(RemovedEntity(startMs = day.startMs, endMs = day.endMs)))
     }
 

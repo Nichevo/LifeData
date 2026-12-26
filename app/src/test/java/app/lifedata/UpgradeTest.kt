@@ -30,9 +30,13 @@ class UpgradeTest {
 
     /** Takes out what version 15 added: tags, and what can be undone. */
     private fun withoutVersion15(old: SQLiteDatabase) {
+        withoutVersion16(old)
         listOf("tags", "day_tags", "changes").forEach { old.execSQL("DROP TABLE $it") }
         listOf("visits", "trips", "away_edits").forEach { dropColumn(old, it, "tags") }
     }
+
+    /** Takes out what version 16 added: days worked from home. */
+    private fun withoutVersion16(old: SQLiteDatabase) = old.execSQL("DROP TABLE home_work")
 
     /** Makes the table again without [column], because this SQLite can't drop one. */
     private fun dropColumn(old: SQLiteDatabase, table: String, column: String) {
@@ -47,6 +51,19 @@ class UpgradeTest {
         old.execSQL("INSERT INTO $table ($kept) SELECT $kept FROM before_$table")
         old.execSQL("DROP TABLE before_$table")
         indexes.forEach { old.execSQL(it) }
+    }
+
+    @Test fun `version 15 data opens with no days worked from home yet`() = runBlocking {
+        val name = "upgrade15.db"
+        AppDatabase.open(context, name).apply { visits().insertAll(listOf(VisitEntity(1, 10, 20, 5))); close() }
+        SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
+            withoutVersion16(old)
+            old.version = 15
+        }
+        val db = AppDatabase.open(context, name)
+        assertEquals(listOf(VisitEntity(1, 10, 20, 5)), db.visits().allNow())
+        assertEquals(emptyList(), db.homeWork().allNow())
+        db.close()
     }
 
     @Test fun `version 14 data opens untagged, and changes to it can be undone`() = runBlocking {

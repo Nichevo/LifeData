@@ -52,6 +52,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lifedata.core.CategoryTree
+import app.lifedata.core.HomeWork
 import app.lifedata.core.LocalDays
 import app.lifedata.core.Period
 import app.lifedata.core.PeriodRange
@@ -104,6 +106,12 @@ fun TimesheetScreen(vm: MainViewModel, placeId: Long, onZone: () -> Unit, onBack
     var step by remember { mutableIntStateOf(prefs.getInt("step", 1)) }
     var message by remember { mutableStateOf<String?>(null) }
 
+    val tree by vm.tree.collectAsState()
+    val counted by vm.counted.collectAsState()
+    val home = remember(counted) { HomeWork.byDay(counted.entries, counted.rollups.days) }
+    // At work it's part of the same job. Another place with a border can have it added.
+    var withHome by remember(place.categoryId) { mutableStateOf(prefs.getBoolean("home-$placeId", place.categoryId?.let { tree.isWithin(it, CategoryTree.WORK_ID) } == true)) }
+
     val zones = SiteBreakdown.decode(place.zones)
     var zoneName by rememberSaveable { mutableStateOf<String?>(null) }
     val desk = zones.firstOrNull { it.name == zoneName } ?: zones.firstOrNull { it.name.contains("desk", ignoreCase = true) } ?: zones.firstOrNull()
@@ -115,7 +123,12 @@ fun TimesheetScreen(vm: MainViewModel, placeId: Long, onZone: () -> Unit, onBack
         value = withContext(Dispatchers.IO) { load(vm, visits, range, days, desk, key) }
     }
     val shown = stays?.takeIf { it.key == key }
-    val rows = remember(shown, leaveOut, step) { shown?.let { Timesheet.of(it.list, range, days, leaveOut, step, it.now) } }
+    val rows = remember(shown, leaveOut, step, home, withHome) {
+        shown?.let { s ->
+            val site = Timesheet.of(s.list, range, days, leaveOut, step, s.now)
+            if (withHome) Timesheet.withHome(site, home, range, days, step, counted.entries.maxOfOrNull { it.endMs }?.takeIf { System.currentTimeMillis() - it < 120_000 }) else site
+        }
+    }
     val sheet = rows?.let { Sheet(place, range, it, desk?.name, leaveOut, step) }
 
     fun save(uri: Uri?, write: (java.io.OutputStream) -> Unit) {
@@ -159,6 +172,13 @@ fun TimesheetScreen(vm: MainViewModel, placeId: Long, onZone: () -> Unit, onBack
                 Text("Round to 15 minutes", Modifier.weight(1f), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Switch(step == 15, { step = if (it) 15 else 1; prefs.edit().putInt("step", step).apply() })
             }
+            if (home.isNotEmpty()) Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Include work from home", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("${Fmt.duration(home.filterKeys { it >= range.start && it < range.endExclusive }.values.sumOf { v -> v.sumOf { it.ms } })} in this time", color = Quiet, fontSize = 12.5.sp)
+                }
+                Switch(withHome, { withHome = it; prefs.edit().putBoolean("home-$placeId", it).apply() })
+            }
         }
         val ready = sheet != null && sheet.rows.isNotEmpty()
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -199,16 +219,19 @@ private suspend fun load(vm: MainViewModel, visits: List<VisitEntity>, range: Pe
 private class Sheet(val place: PlaceEntity, val range: PeriodRange, val rows: List<TimesheetDay>, val desk: String?, val leaveOut: Boolean, val step: Int) {
     fun hours(min: Int?) = min?.let(Timesheet::hours) ?: "–"
     fun out(t: LocalTime?) = t?.format(clockFmt) ?: "now"
-    val header = listOf("Day", "In", "Out") + (if (desk != null) listOf(desk.takeIf { it.length <= 6 } ?: "Desk", "Away") else emptyList()) + "Total"
+    private val home = rows.any { it.homeMin > 0 }
+    private val onSite = rows.filter { !it.onlyHome }
+    val header = listOf("Day", "In", "Out") + (if (desk != null) listOf(desk.takeIf { it.length <= 6 } ?: "Desk", "Away") else emptyList()) + (if (home) listOf("Home") else emptyList()) + "Total"
     private val known = rows.filter { it.deskMin != null }
-    val cells = rows.map { r -> listOf(r.date.format(dayFmt), r.inAt.format(clockFmt), out(r.outAt)) + (if (desk != null) listOf(hours(r.deskMin), hours(r.awayMin)) else emptyList()) + hours(r.totalMin) }
-    val total = listOf("Total", "", "") + (if (desk != null) listOf(hours(known.sumOf { it.deskMin!! }.takeIf { known.isNotEmpty() }), hours(known.sumOf { it.awayMin!! }.takeIf { known.isNotEmpty() })) else emptyList()) + hours(rows.sumOf { it.totalMin })
+    val cells = rows.map { r -> listOf(r.date.format(dayFmt), r.inAt.format(clockFmt), out(r.outAt)) + (if (desk != null) (if (r.onlyHome) listOf("", "") else listOf(hours(r.deskMin), hours(r.awayMin))) else emptyList()) + (if (home) listOf(if (r.homeMin > 0) hours(r.homeMin) else "") else emptyList()) + hours(r.totalMin) }
+    val total = listOf("Total", "", "") + (if (desk != null) listOf(hours(known.sumOf { it.deskMin!! }.takeIf { known.isNotEmpty() }), hours(known.sumOf { it.awayMin!! }.takeIf { known.isNotEmpty() })) else emptyList()) + (if (home) listOf(hours(rows.sumOf { it.homeMin })) else emptyList()) + hours(rows.sumOf { it.totalMin })
     val notes = buildList {
         rows.filter { it.offSiteMin > 0 }.takeIf { it.isNotEmpty() }?.let { off ->
             add((if (leaveOut) "Left out as off site: " else "Off site, but counted: ") + off.joinToString(", ") { "${it.date.format(dayFmt)} ${Fmt.duration(it.offSiteMin * 60_000L)}" } + ".")
         }
         if (step > 1) add("In, out and breaks are rounded to $step minutes.")
-        if (desk != null && known.size < rows.size) add("Where a day shows –, its GPS points are gone or it was added by hand, so desk time isn't known. It's in the total only.")
+        if (desk != null && known.size < onSite.size) add("Where a day shows –, its GPS points are gone or it was added by hand, so desk time isn't known. It's in the total only.")
+        if (rows.any { it.homeMin > 0 && !it.onlyHome }) add("On days split with home, the time between the two isn't counted.")
         add("Hours are hours and minutes.")
     }
 
@@ -240,7 +263,7 @@ private fun SheetView(s: Sheet) {
     SectionLabel("${s.desk} and away from it")
     Card {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            val max = known.maxOf { it.totalMin }.coerceAtLeast(1).toFloat()
+            val max = known.maxOf { it.siteMin }.coerceAtLeast(1).toFloat()
             known.forEach { r ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(r.date.format(dayFmt), Modifier.width(52.dp), color = Quiet, fontSize = 12.sp)
@@ -263,7 +286,7 @@ private fun SheetView(s: Sheet) {
 @Composable
 private fun SheetRow(cells: List<String>, color: Color, weight: FontWeight?) = Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
     cells.forEachIndexed { i, c ->
-        Text(c, Modifier.weight(if (i == 0) 1.2f else 1f), color = color, fontSize = 13.5.sp, maxLines = 1, textAlign = if (i == 0) TextAlign.Start else TextAlign.End,
+        Text(c, Modifier.weight(if (i == 0) 1.2f else 1f), color = color, fontSize = if (cells.size > 6) 12.5.sp else 13.5.sp, maxLines = 1, textAlign = if (i == 0) TextAlign.Start else TextAlign.End,
             fontWeight = weight ?: if (i == 0 || i == cells.lastIndex) FontWeight.SemiBold else FontWeight.Normal)
     }
 }

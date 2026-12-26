@@ -48,6 +48,7 @@ fun TodayScreen(vm: MainViewModel, onCategory: (Long) -> Unit, onPlace: (Long) -
     val now = System.currentTimeMillis()
     val totals = time.rollups.totals(time.entries, day, Period.DAY, upToMs = if (isToday) now else null).filter { it.ms > 0 }
     val sleptMs = totals.firstOrNull { it.category.id == Sleep.ID }?.ms ?: 0
+    val fromHome = time.fromHomeMs(vm.startOf(day), minOf(now, vm.startOf(day.plusDays(1))))
     val dayTotal = totals.sumOf { it.ms }.coerceAtLeast(1)
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -83,12 +84,14 @@ fun TodayScreen(vm: MainViewModel, onCategory: (Long) -> Unit, onPlace: (Long) -
                         t.category.id == Sleep.ID -> Sleep.edges(time.asleep, time.rollups.days, day).let { (woke, slept) ->
                             listOfNotNull(woke?.let { "to " + Fmt.clock(it, vm.zoneAt(it)) }, slept?.let { "from " + Fmt.clock(it, vm.zoneAt(it)) }).joinToString(", ").replaceFirstChar { it.uppercase() }.ifEmpty { null }
                         }
-                        sleptMs > 0 && t.category.id == CategoryTree.HOME_ID -> "Awake at home. With sleep, ${Fmt.duration(t.ms + sleptMs)}"
-                        else -> null
+                        t.category.id == CategoryTree.HOME_ID && (sleptMs > 0 || fromHome > 0) ->
+                            listOfNotNull("awake".takeIf { sleptMs > 0 }, "not working".takeIf { fromHome > 0 }).joinToString(" and ").replaceFirstChar { it.uppercase() } + ". All your time at home, ${Fmt.duration(t.ms + sleptMs + fromHome)}"
+                        else -> fromHomeWords(t.category.id, t.ms, fromHome)
                     },
                     onClick = if (t.category.id == Sleep.ID) null else ({ onCategory(t.category.id) }))
             }
         }
+        HomeWorkCard(vm, day)
         app.lifedata.connect.DayHappenings(vm.startOf(day), minOf(vm.startOf(day.plusDays(1)), now))
         OnThisDayCard(vm, day) { vm.day.value = it }
         Row(Modifier.padding(vertical = 16.dp), horizontalArrangement = Arrangement.Center) {}

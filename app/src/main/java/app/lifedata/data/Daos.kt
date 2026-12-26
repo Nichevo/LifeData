@@ -137,6 +137,15 @@ interface SleepDao {
 }
 
 @Dao
+interface HomeWorkDao {
+    @Query("SELECT * FROM home_work ORDER BY day") fun all(): Flow<List<HomeWorkEntity>>
+    @Query("SELECT * FROM home_work ORDER BY day") suspend fun allNow(): List<HomeWorkEntity>
+    @Insert suspend fun insert(h: HomeWorkEntity): Long
+    @Update suspend fun update(h: HomeWorkEntity)
+    @Query("DELETE FROM home_work WHERE id = :id") suspend fun delete(id: Long)
+}
+
+@Dao
 interface GpsOnDao {
     @Insert suspend fun insert(g: GpsOnEntity)
     @Query("SELECT * FROM gps_on WHERE endMs > :from ORDER BY startMs") suspend fun since(from: Long): List<GpsOnEntity>

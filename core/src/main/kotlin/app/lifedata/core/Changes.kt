@@ -14,6 +14,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** A saved row, by column: whole numbers are [Long]s, others [Double]s, and the rest text or null. */
 typealias Fields = Map<String, Any?>
@@ -110,7 +113,7 @@ enum class ChangeWhat(val kind: ChangeKind) {
     ADDED_VISIT(ChangeKind.CORRECTED), MOVED_VISIT(ChangeKind.CORRECTED), VISIT_GROUP(ChangeKind.CORRECTED), VISIT_TIMES(ChangeKind.CORRECTED), SPLIT_VISIT(ChangeKind.CORRECTED),
     NOTE(ChangeKind.CORRECTED), TRIP_TYPE(ChangeKind.CORRECTED), RESET_TRIP(ChangeKind.CORRECTED), JOURNEY(ChangeKind.CORRECTED),
     PLACE_GROUP(ChangeKind.CORRECTED), PLACE_NAME(ChangeKind.CORRECTED), PLACE_PRIVATE(ChangeKind.CORRECTED), PLACE_BORDER(ChangeKind.CORRECTED), PLACE_ZONE(ChangeKind.CORRECTED),
-    GROUP(ChangeKind.CORRECTED), ROUTE(ChangeKind.CORRECTED), AWAY(ChangeKind.CORRECTED), TAG_NAME(ChangeKind.CORRECTED),
+    GROUP(ChangeKind.CORRECTED), ROUTE(ChangeKind.CORRECTED), AWAY(ChangeKind.CORRECTED), TAG_NAME(ChangeKind.CORRECTED), HOME_WORK(ChangeKind.CORRECTED),
 }
 
 /** Puts a change into words. Names come from the change itself where it holds them, and otherwise from what's saved now. */
@@ -122,6 +125,7 @@ class ChangeWords(
     private val clock: (Long) -> String, private val length: (Long) -> String, private val distance: (Double) -> String, private val mode: (String) -> String,
     private val tagNow: (Long) -> String? = { null },
 ) {
+    private val worked = set.of("home_work")
     private val visits = set.of("visits"); private val trips = set.of("trips"); private val places = set.of("places")
     private fun RowChange.id(f: String, now: Boolean) = (if (now) this.now else before)?.get(f) as? Long
     private fun Fields.text(f: String) = this[f] as? String
@@ -131,6 +135,11 @@ class ChangeWords(
     private fun count(n: Int, one: String) = if (n == 1) "1 $one" else "$n ${one}s"
     private fun at(f: Fields?) = f?.span()?.let { "${day(it.startMs)}, ${times(it)}" }.orEmpty()
     private fun visitPlace(r: RowChange?) = place((r?.before ?: r?.now)?.get("placeId") as? Long)
+
+    private companion object {
+        val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE d MMMM", Locale.ENGLISH)
+        val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
+    }
 
     val title: String get() = when (what) {
         ChangeWhat.DELETED_VISIT -> "Deleted a visit"
@@ -158,6 +167,7 @@ class ChangeWords(
         ChangeWhat.ROUTE -> if (set.of("route_rules").any { !it.gone }) "Set a route’s type" else "Stopped setting a route’s type"
         ChangeWhat.AWAY -> main(set.of("away_edits")).let { if (it?.now?.get("hidden") == 1L && it.before?.get("hidden") != 1L) "Took out a trip away" else "Changed a trip away" }
         ChangeWhat.TAG_NAME -> "Changed a tag"
+        ChangeWhat.HOME_WORK -> worked.count { !it.gone && it.now?.get("worked") == 1L }.let { n -> if (n > 1) "Counted $n days as worked from home" else if (n == 1) "Counted a day as worked from home" else "Said you didn’t work from home" }
     }
 
     val detail: String get() = when (what) {
@@ -205,6 +215,12 @@ class ChangeWords(
         ChangeWhat.ROUTE -> set.of("route_rules").let { l -> l.firstOrNull { !it.gone } ?: l.firstOrNull() }.let { r ->
             val f = r?.now ?: r?.before
             "${place(f?.get("placeA") as? Long)} and ${place(f?.get("placeB") as? Long)}. " + if (r?.gone == false) "Always ${mode(f?.text("mode").orEmpty())}" else "Judged each time"
+        }
+        ChangeWhat.HOME_WORK -> worked.mapNotNull { r -> ((r.now ?: r.before)?.get("day") as? Long)?.let { it to (r.now ?: r.before)!! } }.sortedBy { it.first }.let { l ->
+            fun date(day: Long) = LocalDate.ofEpochDay(day).format(DATE)
+            fun min(f: Fields, k: String) = HomeWork.time((f[k] as? Long ?: 0).toInt()).format(TIME).lowercase()
+            if (l.size == 1) l[0].let { (d, f) -> date(d) + if (f["worked"] == 1L) ", ${min(f, "startMin")} to ${min(f, "endMin")}" else "" }
+            else if (l.isEmpty()) "" else "${date(l.first().first)} to ${date(l.last().first)}"
         }
         ChangeWhat.AWAY -> main(set.of("away_edits")).let { a -> (a?.now ?: a?.before)?.let { f -> listOfNotNull(f.text("name"), f.span()?.let { "${day(it.startMs)} to ${day(it.endMs)}" }).joinToString(", ") } }.orEmpty()
     }

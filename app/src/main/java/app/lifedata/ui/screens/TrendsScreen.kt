@@ -72,8 +72,8 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
     val totals = rollups.totals(entries, date, period, upToMs = now, matched = matched)
     val sum = totals.sumOf { it.ms }.coerceAtLeast(1)
     val days = ((minOf(now, range.endMs(rollups.days)) - range.startMs(rollups.days)) / 86_400_000.0).coerceAtLeast(1.0)
-    val yours by vm.tree.collectAsState()
-    val tree = remember(yours, time) { if (time.asleep.isEmpty()) yours else Sleep.tree(yours) }
+    val tree = time.tree
+    val fromHome = time.fromHomeMs(range.startMs(rollups.days), minOf(now, range.endMs(rollups.days)))
     val selectedCat = picked.takeIf { it in tree.byId } ?: 2L
     val bars = rollups.barsAround(entries.filter { tree.isWithin(it.categoryId, selectedCat) }, date, today, period)
     val selected = tree.byId[selectedCat]
@@ -107,7 +107,7 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
                 TotalRow(
                     Fmt.color(t.category.colorArgb), t.category.name, Fmt.duration(t.ms), Fmt.delta(t.deltaMs),
                     trailingColor = deltaColor(t.deltaMs),
-                    selected = t.category.id == selectedCat, onClick = { picked = t.category.id },
+                    selected = t.category.id == selectedCat, detail = fromHomeWords(t.category.id, t.ms, fromHome), onClick = { picked = t.category.id },
                 )
             }
             Text(matched.words(names, Fmt::duration), Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Quiet, fontSize = 12.sp)
@@ -157,6 +157,13 @@ private fun SleepCard(time: ShownTime, date: LocalDate, today: LocalDate, period
             Text("Every night sleep was recorded, at home or away", color = Quiet, fontSize = 12.sp)
         }
     }
+}
+
+/** Under Work: how much of it was from home. */
+internal fun fromHomeWords(categoryId: Long, ms: Long, fromHomeMs: Long): String? = when {
+    categoryId != app.lifedata.core.CategoryTree.WORK_ID || fromHomeMs < 60_000 -> null
+    ms - fromHomeMs < 60_000 -> "All of it from home"
+    else -> "${Fmt.duration(fromHomeMs)} of it from home"
 }
 
 internal fun deltaColor(ms: Long?) = if (ms == null) Quiet else if (ms >= 0) More else Less

@@ -90,13 +90,13 @@ fun InsightsScreen(
 ) {
     val entries by vm.entries.collectAsState()
     val places by vm.places.collectAsState()
-    val tree by vm.tree.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val days by vm.days.collectAsState()
     val journeys by vm.journeys.collectAsState()
-    val engine by produceState<InsightEngine?>(null, entries, places, tree, days, journeys) {
+    val counted by vm.counted.collectAsState()
+    val engine by produceState<InsightEngine?>(null, entries, places, counted, days, journeys) {
         value = withContext(Dispatchers.Default) {
-            InsightEngine(entries, places.associate { it.id to it.name }, places.associate { it.id to it.city }, tree, days, System.currentTimeMillis(), journeys = journeys?.map { it.span })
+            InsightEngine(entries, places.associate { it.id to it.name }, places.associate { it.id to it.city }, counted.tree, days, System.currentTimeMillis(), journeys = journeys?.map { it.span }, counted = counted.entries)
         }
     }
 

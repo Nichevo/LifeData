@@ -48,7 +48,6 @@ import app.lifedata.core.AverageDay
 import app.lifedata.core.Compare
 import app.lifedata.core.ComparedCategory
 import app.lifedata.core.PeriodRange
-import app.lifedata.core.Sleep
 import app.lifedata.core.TripAway
 import app.lifedata.core.words
 import app.lifedata.data.ShownTime
@@ -96,15 +95,14 @@ fun CompareView(vm: MainViewModel) {
         mutableStateOf(Sides(CompareHow.LAST_YEAR, a, Compare.yearBefore(a)))
     }
     val time by vm.shownTime.collectAsState()
-    val plain by vm.entries.collectAsState()
-    val tree by vm.tree.collectAsState()
+    val plain by vm.counted.collectAsState()
     val trips by vm.trips.collectAsState()
     val away by vm.away.collectAsState()
     var changing by remember { mutableStateOf<Char?>(null) }
     var pickingDate by remember { mutableStateOf(false) }
 
     val compared by produceState<Compared?>(null, sides, time, trips) {
-        value = withContext(Dispatchers.Default) { work(sides, time, plain, tree, trips, System.currentTimeMillis()) }
+        value = withContext(Dispatchers.Default) { work(sides, time, plain, trips, System.currentTimeMillis()) }
     }
     val awayTrips = away?.trips.orEmpty().sortedByDescending { it.start }
 
@@ -153,11 +151,11 @@ fun CompareView(vm: MainViewModel) {
     }
 }
 
-private fun work(sides: Sides, time: ShownTime, plain: List<app.lifedata.core.TimeEntry>, tree: app.lifedata.core.CategoryTree, trips: List<app.lifedata.core.TripInfo>, now: Long): Compared {
+private fun work(sides: Sides, time: ShownTime, /** With sleep as part of Home. */ plain: ShownTime, trips: List<app.lifedata.core.TripInfo>, now: Long): Compared {
     val days = time.rollups.days
     // Sleep known on one side only would look like less time at home on that side.
     val apart = listOf(sides.a, sides.b).all { r -> time.asleep.any { it.wokeMs in r.startMs(days) until r.endMs(days) } }
-    val compare = if (apart) Compare(time.entries, trips, Sleep.tree(tree), days, now) else Compare(plain, trips, tree, days, now)
+    val compare = if (apart) Compare(time.entries, trips, time.tree, days, now) else Compare(plain.entries, trips, plain.tree, days, now)
     val a = compare.average(sides.a); val b = compare.average(sides.b)
     return Compared(a, b, if (a != null && b != null) compare.categories(a, b) else emptyList())
 }

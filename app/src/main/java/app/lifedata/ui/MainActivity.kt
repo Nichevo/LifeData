@@ -218,7 +218,8 @@ class MainActivity : FragmentActivity() {
                             app.lifedata.ui.screens.RouteScreen(vm, e.arguments!!.getLong("from"), e.arguments!!.getLong("to"),
                                 onTrip = { s, t -> nav.navigate("trip/$s/$t") }, onJourney = { nav.navigate("journey/$it") }, onBack = { nav.popBackStack() })
                         }
-                        composable("data") { DataScreen(vm, onSetup = { nav.navigate("setup") }, onHealth = { nav.navigate("data/health") }, onGroups = { nav.navigate("data/groups") }, onFeed = { nav.navigate("data/feed") }, onChanges = { nav.navigate("data/changes") }) }
+                        composable("data") { DataScreen(vm, onSetup = { nav.navigate("setup") }, onHealth = { nav.navigate("data/health") }, onGroups = { nav.navigate("data/groups") }, onFeed = { nav.navigate("data/feed") }, onChanges = { nav.navigate("data/changes") }, onHomeWork = { nav.navigate("data/homework") }) }
+                        composable("data/homework") { app.lifedata.ui.screens.HomeWorkScreen(vm, onBack = { nav.popBackStack() }) }
                         composable("data/changes") { app.lifedata.ui.screens.ChangesScreen(vm, onBack = { nav.popBackStack() }) }
                         composable("data/groups") { app.lifedata.ui.screens.GroupsScreen(vm, onGroup = { nav.navigate("data/group/$it") }, onBack = { nav.popBackStack() }) }
                         composable("data/group/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->

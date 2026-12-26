@@ -20,8 +20,10 @@ suspend fun Repository.dayFeed(date: LocalDate, days: LocalDays, parts: Set<DayF
     if (visits.isEmpty() && trips.isEmpty()) return null
     val places = db.places().allNow(); val byId = places.associateBy { it.id }
     val tree = CategoryTree(db.categories().allNow().map { CategoryNode(it.id, it.name, it.parentId, it.colorArgb) })
-    val (hidden, open) = TimeSpent.entries(visits, trips, places).partition { it.placeId?.let { p -> byId[p]?.isPrivate } == true }
-    val minutes = Rollups(tree, days).totals(open, date, Period.DAY).filter { it.ms > 0 }.associate { it.category.name to it.ms } +
+    // Hours worked from home count as Work, except at a private home, whose time is all Private.
+    val time = ShownTime(TimeSpent.entries(visits, trips, places), Rollups(tree, days), tree, emptyList(), db.homeWork().allNow().worked(), db.sleeps().allNow().map { it.toCore() })
+    val (hidden, open) = time.entries.partition { it.placeId?.let { p -> byId[p]?.isPrivate } == true }
+    val minutes = time.rollups.totals(open, date, Period.DAY).filter { it.ms > 0 }.associate { it.category.name to it.ms } +
         hidden.sumOf { minOf(it.endMs, to) - maxOf(it.startMs, from) }.let { if (it > 0) mapOf(DayFeed.PRIVATE to it) else emptyMap() }
     val tags = db.tags().allNow().associate { it.id to it.name }
     fun names(ids: List<Long>) = ids.mapNotNull { tags[it] }

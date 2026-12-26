@@ -76,20 +76,21 @@ fun RecapScreen(vm: MainViewModel, first: YearMonth, onPlace: (Long) -> Unit, on
     val context = LocalContext.current
     val entries by vm.entries.collectAsState()
     val trips by vm.trips.collectAsState()
-    val rollups by vm.rollups.collectAsState()
+    val counted by vm.counted.collectAsState()
+    val rollups = counted.rollups
     val places by vm.places.collectAsState()
     var picked by rememberSaveable { mutableStateOf(first.toString()) }
     val month = YearMonth.parse(picked)
     var message by remember { mutableStateOf<String?>(null) }
     val byId = remember(places) { places.associateBy { it.id } }
-    val page by produceState<Page?>(null, month, entries.size, trips, rollups, places) {
+    val page by produceState<Page?>(null, month, entries.size, trips, rollups.days, counted.working, counted.tree, places) {
         value = null
         value = withContext(Dispatchers.IO) {
-            val r = MonthRecap.of(month, entries, trips, rollups, System.currentTimeMillis())
+            val r = MonthRecap.of(month, entries, trips, rollups, System.currentTimeMillis(), counted.entries)
             Page(r, r?.longest?.let { longest(vm, it.startMs, it.endMs, rollups.days, byId) })
         }
     }
-    val earliest = remember(entries.size, rollups) { entries.minOfOrNull { it.startMs }?.let { YearMonth.from(rollups.days.date(it)) } }
+    val earliest = remember(entries.size, rollups.days) { entries.minOfOrNull { it.startMs }?.let { YearMonth.from(rollups.days.date(it)) } }
     val name = month.format(monthFmt)
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         val p = page

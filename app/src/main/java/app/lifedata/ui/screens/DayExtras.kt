@@ -63,11 +63,11 @@ fun DaySummary(vm: MainViewModel, day: LocalDate) {
     val entries by vm.entries.collectAsState()
     val trips by vm.trips.collectAsState()
     val places by vm.places.collectAsState()
-    val tree by vm.tree.collectAsState()
+    val counted by vm.counted.collectAsState()
     val days by vm.days.collectAsState()
-    val headline by produceState<String?>(null, day, entries, trips, places, tree, days) {
+    val headline by produceState<String?>(null, day, entries, trips, places, counted, days) {
         value = withContext(Dispatchers.Default) {
-            DayGlance(entries, trips, places.associate { it.id to it.name }, tree, days, System.currentTimeMillis()).headline(day)
+            DayGlance(entries, trips, places.associate { it.id to it.name }, counted.tree, days, System.currentTimeMillis(), counted.entries).headline(day)
         }
     }
     val weather = rememberWeather(vm, day)
