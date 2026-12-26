@@ -17,10 +17,11 @@ data class PeriodRange(val start: LocalDate, val endExclusive: LocalDate) {
 data class CategoryTotal(
     val category: CategoryNode,
     val ms: Long,
+    /** All of the time recorded in the period before, up to the same point. */
     val previousMs: Long,
-) {
-    val deltaMs: Long get() = ms - previousMs
-}
+    /** The change over the hours recorded in both, so it isn't always [ms] less [previousMs]. Null when there are none. */
+    val deltaMs: Long?,
+)
 
 /** One bar of a history chart: time spent, and visits that began, in one period. */
 data class HistoryBar(val range: PeriodRange, val ms: Long, val visits: Int)
@@ -40,6 +41,8 @@ class Rollups(
     private val tree: CategoryTree,
     val days: LocalDays,
     private val weekStart: DayOfWeek = DayOfWeek.MONDAY,
+    /** The sleep that's counted apart from Home in the entries this is given, if any is. */
+    private val asleep: List<Asleep> = emptyList(),
 ) {
     fun rangeContaining(date: LocalDate, period: Period): PeriodRange = when (period) {
         Period.DAY -> PeriodRange(date, date.plusDays(1))
@@ -73,12 +76,18 @@ class Rollups(
         return (e - s).coerceAtLeast(0)
     }
 
+    /** What of the period [date] is in can fairly be compared with the one before. [entries] are all of them, whatever the category. */
+    fun matched(entries: List<TimeEntry>, date: LocalDate, period: Period, upToMs: Long? = null): Matched {
+        val cur = rangeContaining(date, period)
+        return Matched.of(cur, previous(cur, period), upToMs ?: Long.MAX_VALUE, entries, asleep, tree, days)
+    }
+
     /**
      * Totals for the children of [parentId] (or the top-level categories when null).
      * Time recorded against a deeper group counts toward the child that contains it.
      * [upTo] caps the current period at "now", and the previous period is capped at
-     * the same offset so a part-finished week is compared fairly. A finished period is compared
-     * with all of the one before, even when that was a longer month.
+     * the same offset so a part-finished week is compared fairly. The change is worked out over
+     * [matched] only, so it's never about what was or wasn't recorded, or a month being longer.
      */
     fun totals(
         entries: List<TimeEntry>,
@@ -86,6 +95,7 @@ class Rollups(
         period: Period,
         parentId: Long? = null,
         upToMs: Long? = null,
+        matched: Matched = matched(entries, date, period, upToMs),
     ): List<CategoryTotal> {
         val cur = rangeContaining(date, period)
         val prev = previous(cur, period)
@@ -100,6 +110,7 @@ class Rollups(
                 node,
                 inNode.sumOf { clipMs(it, cur.startMs(days), curEnd) },
                 inNode.sumOf { clipMs(it, prev.startMs(days), prevEnd) },
+                matched.change(inNode.map { Span(it.startMs, it.endMs) }),
             )
         }.sortedByDescending { it.ms }
     }

@@ -30,5 +30,5 @@ suspend fun Repository.keepSleep(window: Span, nights: List<Asleep>): Boolean = 
  */
 class ShownTime(entries: List<TimeEntry>, rollups: Rollups, tree: CategoryTree, val asleep: List<Asleep>) {
     val entries: List<TimeEntry> = Sleep.split(entries, asleep, tree)
-    val rollups: Rollups = if (asleep.isEmpty()) rollups else Rollups(Sleep.tree(tree), rollups.days)
+    val rollups: Rollups = if (asleep.isEmpty()) rollups else Rollups(Sleep.tree(tree), rollups.days, asleep = asleep)
 }

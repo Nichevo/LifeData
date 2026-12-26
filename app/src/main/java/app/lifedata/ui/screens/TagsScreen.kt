@@ -104,21 +104,22 @@ fun TagsScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onBack: () -> Unit) {
         if (t == null) { Text("Working it out…", Modifier.padding(vertical = 20.dp), color = Quiet); return@Column }
 
         val now = System.currentTimeMillis()
-        val range = rollups.rangeContaining(date, period); val before = rollups.previous(range, period)
+        val range = rollups.rangeContaining(date, period)
         val from = range.startMs(rollups.days); val to = range.endMs(rollups.days)
-        // A part-finished month is compared with the same part of the last one, as on Trends.
-        val prevFrom = before.startMs(rollups.days)
-        val prevTo = if (to <= now) before.endMs(rollups.days) else minOf(prevFrom + (now - from), before.endMs(rollups.days))
-        val rows = remember(t, tags, range) { tags.map { Triple(it, t.total(it.id, from, to), t.total(it.id, prevFrom, prevTo).ms) } }
+        // Compared over the hours recorded in both, as on Trends.
+        val rows = remember(t, tags, range, entries) {
+            val matched = rollups.matched(entries, date, period, now)
+            tags.map { g -> Triple(g, t.total(g.id, from, to), matched.change(t.pieces(g.id).map { it.span })) }
+        }
         val tag = tags.firstOrNull { it.id == picked } ?: rows.maxBy { it.second.ms }.first
         TagKind.entries.forEach { kind ->
             val those = rows.filter { it.first.tagKind == kind }.sortedByDescending { it.second.ms }
             if (those.isEmpty()) return@forEach
             SectionLabel(kind.many)
             Card {
-                those.forEachIndexed { i, (g, sum, was) ->
+                those.forEachIndexed { i, (g, sum, change) ->
                     if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
-                    TagRow(g, sum, was, g.id == tag.id) { picked = g.id }
+                    TagRow(g, sum, change, g.id == tag.id) { picked = g.id }
                 }
             }
         }
@@ -161,7 +162,7 @@ fun TagsScreen(vm: MainViewModel, onPlace: (Long) -> Unit, onBack: () -> Unit) {
 }
 
 @Composable
-private fun TagRow(tag: TagEntity, sum: TagTotal, wasMs: Long, selected: Boolean, onClick: () -> Unit) = Row(
+private fun TagRow(tag: TagEntity, sum: TagTotal, changeMs: Long?, selected: Boolean, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().background(if (selected) Tint else androidx.compose.ui.graphics.Color.Transparent).clickable(onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
 ) {
@@ -173,7 +174,7 @@ private fun TagRow(tag: TagEntity, sum: TagTotal, wasMs: Long, selected: Boolean
     }
     Column(horizontalAlignment = Alignment.End) {
         Text(Fmt.duration(sum.ms), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        if (kotlin.math.abs(sum.ms - wasMs) >= 60_000) Text(Fmt.delta(sum.ms - wasMs), color = deltaColor(sum.ms - wasMs), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+        if (changeMs != null && kotlin.math.abs(changeMs) >= 60_000) Text(Fmt.delta(changeMs), color = deltaColor(changeMs), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

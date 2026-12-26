@@ -174,7 +174,7 @@ private fun Feed(vm: MainViewModel, e: InsightEngine) {
         c.newRegulars.forEach { Line("New regular: ${it.name}", "${it.visits} visits", dot = 0xFF7B5CD6) }
         c.dropped.forEach { Line("Stopped going: ${it.name}", "0 visits, was ${it.previousVisits}", dot = 0xFFC2417A) }
         c.shifts.forEach { s ->
-            val diff = s.ms - s.previousMs
+            val diff = s.changeMs
             Line(s.name, (if (diff > 0) "+" else "−") + Fmt.duration(diff) + " (" + (if (s.perDayChangeMs >= 0) "+" else "−") + Fmt.duration(s.perDayChangeMs) + " a day)",
                 if (diff >= 0) Up else Down, tree.byId[s.categoryId]?.colorArgb)
         }

@@ -62,19 +62,20 @@ class IdeasTest {
     @Test fun `periods are named as you'd say them`() {
         val today = LocalDate.of(2026, 12, 22)
         val nov = names(Period.MONTH, LocalDate.of(2026, 11, 9), today)
-        assertEquals(listOf("November 2026", "Last month", "in November 2026", "all of October", "October"), listOf(nov.title, nov.ago, nov.during, nov.comparedWith, nov.previous))
+        assertEquals(listOf("November 2026", "Last month", "in November 2026", "the same days of October", "October"), listOf(nov.title, nov.ago, nov.during, nov.comparedWith, nov.previous))
         val now = names(Period.WEEK, today, today)
         assertEquals(listOf("21 to 27 December 2026", "This week", "this week", "the same point last week", "last week"), listOf(now.title, now.ago, now.during, now.comparedWith, now.previous))
         assertEquals("29 Dec 2025 to 4 Jan 2026", names(Period.WEEK, LocalDate.of(2026, 1, 1), today).title)
         assertEquals("3 weeks ago", names(Period.WEEK, today.minusWeeks(3), today).ago)
-        assertEquals("all of 2024", names(Period.YEAR, LocalDate.of(2025, 5, 5), today).comparedWith)
+        assertEquals("the same days of 2024", names(Period.YEAR, LocalDate.of(2025, 5, 5), today).comparedWith)
     }
 
-    @Test fun `a finished month is compared with all of the one before`() {
+    @Test fun `a month that was longer isn't counted as a change`() {
         val r = Rollups(CategoryTree(CategoryTree.DEFAULTS), LocalDays(zone))
-        val e = listOf(TimeEntry(at(LocalDate.of(2026, 10, 31), 10), at(LocalDate.of(2026, 10, 31), 12), 5, 50))
+        val e = listOf(TimeEntry(at(LocalDate.of(2026, 10, 1), 0), at(LocalDate.of(2026, 10, 31), 10), 1, 1), TimeEntry(at(LocalDate.of(2026, 10, 31), 10), at(LocalDate.of(2026, 10, 31), 12), 5, 50),
+            TimeEntry(at(LocalDate.of(2026, 10, 31), 12), at(LocalDate.of(2026, 12, 1), 0), 1, 1))
         val t = r.totals(e, LocalDate.of(2026, 11, 5), Period.MONTH, upToMs = at(12)).first { it.category.id == 5L }
-        assertEquals(2 * hour, t.previousMs)
+        assertEquals(2 * hour, t.previousMs); assertEquals(0L, t.deltaMs)
     }
 
     // ---- Routes ---------------------------------------------------------------------------------

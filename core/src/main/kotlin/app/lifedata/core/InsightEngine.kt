@@ -11,7 +11,7 @@ import kotlin.math.sqrt
 // ---- Results ---------------------------------------------------------------------------------
 
 data class PlaceCount(val placeId: Long, val name: String, val visits: Int, val ms: Long, val previousVisits: Int = 0)
-data class CategoryShift(val categoryId: Long, val name: String, val ms: Long, val previousMs: Long, val perDayChangeMs: Long)
+data class CategoryShift(val categoryId: Long, val name: String, val ms: Long, /** Over the hours recorded in both months. */ val changeMs: Long, val perDayChangeMs: Long)
 data class MonthChanges(val month: YearMonth, val newRegulars: List<PlaceCount>, val dropped: List<PlaceCount>, val shifts: List<CategoryShift>)
 data class UnusualDay(val date: LocalDate, val awayMs: Long, val usualAwayMs: Long, val newPlaces: List<String>)
 data class Records(
@@ -88,14 +88,12 @@ class InsightEngine(
             .map { (id, v) -> PlaceCount(id, name(id), v.size, v.sumOf { it.endMs - it.startMs }) }.sortedByDescending { it.visits }
         val dropped = prev.filter { (id, v) -> v.size >= 4 && (cur[id]?.size ?: 0) == 0 && !isHome(v[0]) && !isWork(v[0]) }
             .map { (id, v) -> PlaceCount(id, name(id), 0, 0, v.size) }.sortedByDescending { it.previousVisits }
-        val days = month.lengthOfMonth().toLong(); val prevDays = month.minusMonths(1).lengthOfMonth().toLong()
-        val all = visits + trips
-        val shifts = tree.roots().map { n ->
-            val inN = all.filter { tree.isWithin(it.categoryId, n.id) }
-            val a = inN.sumOf { clip(it, s, t) }; val b = inN.sumOf { clip(it, ps, s) }
-            CategoryShift(n.id, n.name, a, b, a / days - b / prevDays)
-        }.filter { abs(it.ms - it.previousMs) >= 2 * 3_600_000L && (it.ms > 0 && it.previousMs > 0) }
-            .sortedByDescending { abs(it.ms - it.previousMs) }.take(4)
+        val all = visits + trips; val rollups = Rollups(tree, days)
+        val matched = rollups.matched(all, month.atDay(1), Period.MONTH, now)
+        val shifts = rollups.totals(all, month.atDay(1), Period.MONTH, upToMs = now, matched = matched).mapNotNull { c ->
+            val change = c.deltaMs?.takeIf { abs(it) >= 2 * 3_600_000L && c.ms > 0 && c.previousMs > 0 } ?: return@mapNotNull null
+            CategoryShift(c.category.id, c.category.name, c.ms, change, (change / matched.days).toLong())
+        }.sortedByDescending { abs(it.changeMs) }.take(4)
         return MonthChanges(month, newRegulars.take(4), dropped.take(4), shifts)
     }
 
