@@ -95,4 +95,50 @@ class VisitDetectorTest {
         val segs = VisitDetector().detect(stay(home, 0, 60) + GeoPoint(min(80), gym.first, gym.second, 20f) + stay(home, 100, 180))
         assertTrue(segs.any { it is TripSegment && it.distanceM > 3_000 }, "$segs")
     }
+
+    private val metre = 1 / 111_195.0
+
+    /** On foot along a line of longitude, a good fix every 15 s, from [fromM] to [toM] metres north. */
+    private fun walk(fromM: Double, toM: Double, startMin: Int, endMin: Int, speed: Float = 1.3f) =
+        (startMin * 4..endMin * 4).map { q ->
+            val k = (q - startMin * 4).toDouble() / ((endMin - startMin) * 4)
+            GeoPoint(t0 + q * 15_000L, (fromM + (toM - fromM) * k) * metre, 0.0, 8f, speed)
+        }
+
+    private fun fixes(atM: Double, accuracyM: Float, vararg mins: Int) = mins.map { GeoPoint(min(it), atM * metre, 0.0, accuracyM) }
+
+    @Test
+    fun `poor fixes indoors after a walk don't move the stay down the street`() {
+        val segs = VisitDetector().detect(walk(800.0, 0.0, 0, 10) + fixes(135.0, 110f, 12, 25, 39))
+        val v = segs.last() as VisitSegment
+        assertTrue(v.lat / metre < 45, "stay is ${v.lat / metre} m from the door")
+        assertEquals(min(39), v.endMs)
+    }
+
+    @Test
+    fun `a stay next door reached on foot is its own stay`() {
+        // Home for an hour, 135 m up the street with GPS on, then only poor fixes, which happen to point back towards home.
+        val segs = VisitDetector().detect(stay(home, 0, 60) + walk(0.0, 135.0, 61, 63) + fixes(40.0, 110f, 65, 80, 95)) { lat, _ -> lat / metre < 90 }
+        val visits = segs.filterIsInstance<VisitSegment>()
+        assertEquals(2, visits.size, "$segs")
+        assertTrue(visits.last().lat / metre > 90, "$visits")
+    }
+
+    @Test
+    fun `good fixes next door are believed`() {
+        val segs = VisitDetector().detect(walk(800.0, 0.0, 0, 10) + fixes(160.0, 25f, 12, 25, 39))
+        assertTrue((segs.last() as VisitSegment).lat / metre > 70, "$segs")
+    }
+
+    @Test
+    fun `poor fixes at a known place count when GPS gave out short of it`() {
+        val segs = VisitDetector().detect(walk(800.0, 140.0, 0, 10) + fixes(0.0, 110f, 12, 25, 39)) { lat, _ -> lat / metre < 90 }
+        assertTrue((segs.last() as VisitSegment).lat / metre < 20, "$segs")
+    }
+
+    @Test
+    fun `poor fixes after a drive aren't pulled back to the road`() {
+        val segs = VisitDetector().detect(walk(6_000.0, 140.0, 0, 10, 10f) + fixes(0.0, 110f, 12, 25, 39))
+        assertTrue((segs.last() as VisitSegment).lat / metre < 20, "$segs")
+    }
 }
