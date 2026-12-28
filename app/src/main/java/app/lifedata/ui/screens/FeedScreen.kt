@@ -34,6 +34,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,9 +51,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lifedata.core.DayFeed
 import app.lifedata.data.dayFeed
+import app.lifedata.data.recordedDays
 import app.lifedata.feed.FeedPrefs
 import app.lifedata.feed.Signals
 import app.lifedata.sync.DropboxSync
+import app.lifedata.sync.OlderDaysWorker
 import app.lifedata.ui.Card
 import app.lifedata.ui.Fmt
 import app.lifedata.ui.Ink
@@ -60,6 +63,7 @@ import app.lifedata.ui.MainViewModel
 import app.lifedata.ui.Quiet
 import app.lifedata.ui.rememberReturns
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
@@ -91,7 +95,7 @@ fun FeedScreen(vm: MainViewModel, onBack: () -> Unit) {
         Text("Both are off until you turn them on.", Modifier.padding(bottom = 10.dp), color = Quiet, fontSize = 13.sp)
         Card {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                SwitchRow("A small file each day", if (linked) "In LifeData's Dropbox folder, written by the nightly sync" else "Connect Dropbox on Your data first", daily, linked || daily) { daily = it; prefs.daily = it }
+                SwitchRow("A small file each day", if (linked) "In LifeData's Dropbox folder, written by the nightly sync" else "Connect Dropbox on Your data first", daily, linked || daily) { daily = it; prefs.daily = it; if (!it) OlderDaysWorker.stop(context) }
                 if (daily) {
                     Text("What goes in it", Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.5.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -107,6 +111,7 @@ fun FeedScreen(vm: MainViewModel, onBack: () -> Unit) {
                     }
                     Text("Times are the clocks where you were. The last seven days are sent again if you correct them. Private places aren't named, and their time is counted as ${DayFeed.PRIVATE}.",
                         Modifier.padding(top = 6.dp), color = Quiet, fontSize = 12.sp)
+                    OlderDays(vm, prefs, linked)
                 }
             }
         }
@@ -148,6 +153,35 @@ fun FeedScreen(vm: MainViewModel, onBack: () -> Unit) {
         list?.let { TickDialog("Send it to which apps?", it, apps, { pickApps = false }) { a -> apps = a; prefs.apps = a } }
     }
 }
+
+/** Sends every finished day there is, once: the nightly sync only covers the last seven. */
+@Composable
+private fun OlderDays(vm: MainViewModel, prefs: FeedPrefs, linked: Boolean) {
+    val context = LocalContext.current
+    var older by remember { mutableStateOf(prefs.older) }
+    val recorded by produceState<List<LocalDate>?>(null) { value = withContext(Dispatchers.IO) { runCatching { vm.repo.recordedDays(vm.days.value, LocalDate.now(vm.zone)) }.getOrNull() } }
+    LaunchedEffect(Unit) { while (true) { older = prefs.older; delay(1_000) } }
+    val sending = older.run != 0L
+    Text("Older days", Modifier.padding(top = 14.dp), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    Text(
+        when {
+            sending && older.total == 0 -> "Getting ready to send…"
+            sending -> "Sent ${"%,d".format(older.sent)} of ${count(older.total)}. It carries on if you leave LifeData, and waits if you're offline."
+            older.problem != null -> "Stopped after ${count(older.sent)}: ${older.problem}"
+            older.doneMs > 0 -> "All sent ${Fmt.dayAndClock(older.doneMs, vm.zone)}. Send them again if you correct older days or change what goes in."
+            else -> "Sends the same file for every finished day, so your app has your history to work with." +
+                (recorded?.lastOrNull()?.let { " You have ${count(recorded!!.size)}, back to ${Fmt.day(it)} ${it.year}." } ?: "")
+        },
+        Modifier.padding(top = 2.dp), color = Quiet, fontSize = 12.5.sp,
+    )
+    OutlinedButton(
+        onClick = { if (sending) OlderDaysWorker.stop(context) else OlderDaysWorker.start(context); older = prefs.older },
+        enabled = sending || (linked && !recorded.isNullOrEmpty()),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+    ) { Text(if (sending) "Stop" else if (older.problem != null) "Carry on" else if (older.doneMs > 0) "Send all my older days again" else "Send all my older days") }
+}
+
+private fun count(n: Int) = if (n == 1) "1 day" else "%,d days".format(n)
 
 @Composable
 private fun SwitchRow(title: String, detail: String, on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {

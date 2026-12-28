@@ -11,6 +11,7 @@ import app.lifedata.data.TimeSpent
 import app.lifedata.data.Upgrades
 import app.lifedata.data.copyTo
 import app.lifedata.data.dayFeed
+import app.lifedata.data.recordedDays
 import app.lifedata.feed.FeedPrefs
 import com.dropbox.core.DbxRequestConfig
 import com.dropbox.core.android.Auth
@@ -34,7 +35,7 @@ import java.time.format.DateTimeFormatter
  * Copies your data into the LifeData app folder in Dropbox:
  *   exports/lifedata.csv, exports/lifedata.geojson  - everything, rewritten each sync
  *   gpx/YYYY-MM-DD.gpx                              - one route file per day (last 7 days)
- *   feed/YYYY-MM-DD.json                            - a file about each finished day, if you've turned that on
+ *   feed/YYYY-MM-DD.json                            - a file about each finished day, if you've turned that on (older days when you ask)
  *   backup/lifedata-backup.ldbak                    - encrypted full database (if a passphrase is set)
  *   backup/daily/, backup/monthly/                  - the first backup of each day and month, kept for a week and half a year
  *   backup/older/                                   - backups from another phone or an earlier install, kept as they were
@@ -73,6 +74,7 @@ class DropboxSync(private val context: Context) {
         prefs.dropboxCredential = null
         SyncWorker.cancel(context)
         MileageLogWorker.cancel(context)
+        OlderDaysWorker.stop(context)
     }
 
     internal fun client(): DbxClientV2 {
@@ -132,6 +134,30 @@ class DropboxSync(private val context: Context) {
             if (sent["$d"] != text.hashCode()) upload(c, "/feed/$d.json", text.toByteArray())
             "$d" to text.hashCode()
         }.toMap()
+    }
+
+    /**
+     * Sends the file about every finished day there is, from where the last try got to. Ends early if [run] is
+     * no longer the send you asked for. Other syncs get their turn between days, as years of them take a while.
+     */
+    suspend fun sendOlderDays(run: Long) {
+        val app = context.applicationContext as LifeDataApp
+        val feed = FeedPrefs(context); val c = client()
+        val days = TimeSpent.days(app.db.visits().allNow(), app.db.places().allNow())
+        val begun = feed.older
+        if (begun.run != run) return
+        val left = app.repo.recordedDays(days, begun.before ?: return)
+        if (feed.older.run != run) return // stopped while that was being worked out
+        feed.older = begun.copy(total = begun.sent + left.size)
+        for (d in left) syncing.withLock {
+            val text = app.repo.dayFeed(d, days, feed.parts)
+            if (feed.older.run != run) return
+            if (text != null) upload(c, "/feed/$d.json", text.toByteArray())
+            val now = feed.older
+            if (now.run != run) return
+            feed.older = now.copy(before = d, sent = now.sent + 1)
+        }
+        if (feed.older.run == run) feed.older = feed.older.copy(run = 0, before = null, doneMs = System.currentTimeMillis())
     }
 
     /** Moves a backup this phone didn't make out of the way, instead of writing over it. */

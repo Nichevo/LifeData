@@ -2,6 +2,7 @@ package app.lifedata.feed
 
 import android.content.Context
 import app.lifedata.core.DayFeed
+import java.time.LocalDate
 
 /** What you've chosen to hand to your own apps. Both kinds are off until you turn them on. */
 class FeedPrefs(context: Context) {
@@ -20,6 +21,17 @@ class FeedPrefs(context: Context) {
     var uploaded: Map<String, Int>
         get() = p.getStringSet("uploaded", null).orEmpty().mapNotNull { s -> s.substringAfter('=').toIntOrNull()?.let { s.substringBefore('=') to it } }.toMap()
         set(v) = p.edit().putStringSet("uploaded", v.map { "${it.key}=${it.value}" }.toSet()).apply()
+
+    /**
+     * Sending every older day, newest first. [run] tells one send from the next, and is 0 when none is going.
+     * Days before [before] are still to go: it's null once all have gone, or if you never asked.
+     */
+    data class Older(val run: Long, val before: LocalDate?, val sent: Int, val total: Int, val problem: String?, val doneMs: Long)
+
+    var older: Older
+        get() = Older(p.getLong("olderRun", 0), p.getString("olderBefore", null)?.let(LocalDate::parse), p.getInt("olderSent", 0), p.getInt("olderTotal", 0), p.getString("olderProblem", null), p.getLong("olderDone", 0))
+        set(v) = p.edit().putLong("olderRun", v.run).putString("olderBefore", v.before?.toString()).putInt("olderSent", v.sent).putInt("olderTotal", v.total)
+            .putString("olderProblem", v.problem).putLong("olderDone", v.doneMs).apply()
 
     /** A broadcast on this phone when you arrive or leave. */
     var signals: Boolean
