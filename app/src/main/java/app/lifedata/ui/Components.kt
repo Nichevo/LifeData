@@ -85,7 +85,7 @@ fun Donut(slices: List<Pair<Color, Float>>, modifier: Modifier = Modifier, strok
 @Composable
 fun TotalRow(
     color: Color, name: String, value: String, trailing: String? = null,
-    trailingColor: Color = Quiet, selected: Boolean = false, detail: String? = null, onClick: (() -> Unit)? = null,
+    trailingColor: Color = Quiet, selected: Boolean = false, detail: String? = null, /** Part of the row above. */ part: Boolean = false, onClick: (() -> Unit)? = null,
 ) {
     Row(
         Modifier
@@ -93,7 +93,7 @@ fun TotalRow(
             .heightIn(min = 44.dp)
             .background(if (selected) Tint else Color.Transparent)
             .let { if (onClick != null) it.clickable(onClick = onClick) else it }
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(start = if (part) 34.dp else 14.dp, end = 14.dp, top = if (part) 4.dp else 8.dp, bottom = if (part) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {

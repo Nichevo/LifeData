@@ -28,12 +28,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lifedata.core.CategoryTotal
+import app.lifedata.core.CategoryTree
 import app.lifedata.core.HistoryBar
+import app.lifedata.core.HomeWork
 import app.lifedata.core.Period
 import app.lifedata.core.Sleep
+import app.lifedata.core.Span
 import app.lifedata.data.ShownTime
 import app.lifedata.ui.Card
 import app.lifedata.ui.Donut
@@ -52,7 +57,7 @@ import app.lifedata.ui.names
 import java.time.LocalDate
 
 @Composable
-fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPlaces: () -> Unit, onGroup: (Long) -> Unit, onTags: () -> Unit) {
+fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPlaces: () -> Unit, onGroup: (Long) -> Unit, onTags: () -> Unit, onActivity: (String, Long, String) -> Unit) {
     val time by vm.shownTime.collectAsState()
     val entries = time.entries; val rollups = time.rollups
     var period by rememberSaveable { mutableStateOf(Period.WEEK) }
@@ -74,9 +79,11 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
     val days = ((minOf(now, range.endMs(rollups.days)) - range.startMs(rollups.days)) / 86_400_000.0).coerceAtLeast(1.0)
     val tree = time.tree
     val fromHome = time.fromHomeMs(range.startMs(rollups.days), minOf(now, range.endMs(rollups.days)))
+    val atWork = picked == AT_WORK
     val selectedCat = picked.takeIf { it in tree.byId } ?: 2L
-    val bars = rollups.barsAround(entries.filter { tree.isWithin(it.categoryId, selectedCat) }, date, today, period)
+    val bars = rollups.barsAround(entries.filter { tree.isWithin(it.categoryId, selectedCat) && !(atWork && it.categoryId == HomeWork.ID) }, date, today, period)
     val selected = tree.byId[selectedCat]
+    val selectedName = if (atWork) "At work" else selected?.name ?: ""
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         ScreenTitle("Trends")
@@ -90,7 +97,7 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
 
         Card(Modifier.padding(top = 12.dp)) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Donut(totals.filter { it.ms > 0 }.map { Fmt.color(it.category.colorArgb) to it.ms.toFloat() }, Modifier.size(96.dp), stroke = 14.dp)
+                Donut(slices(totals, fromHome), Modifier.size(96.dp), stroke = 14.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Your average day, ${names.during}", color = Quiet, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     totals.firstOrNull { it.ms > 0 }?.let { Text("Most time: ${it.category.name}, ${Fmt.duration((it.ms / days).toLong())} a day", color = Ink, fontSize = 14.sp) }
@@ -107,27 +114,34 @@ fun TrendsScreen(vm: MainViewModel, onDrill: (String, Long, Long) -> Unit, onPla
                 TotalRow(
                     Fmt.color(t.category.colorArgb), t.category.name, Fmt.duration(t.ms), Fmt.delta(t.deltaMs),
                     trailingColor = deltaColor(t.deltaMs),
-                    selected = t.category.id == selectedCat, detail = fromHomeWords(t.category.id, t.ms, fromHome), onClick = { picked = t.category.id },
+                    selected = t.category.id == selectedCat && !atWork, detail = fromHomeWords(t.category.id, t.ms, fromHome), onClick = { picked = t.category.id },
                 )
+                if (splitWork(t.category.id, t.ms, fromHome)) {
+                    val home = matched.change(entries.filter { it.categoryId == HomeWork.ID }.map { Span(it.startMs, it.endMs) })
+                    val there = t.deltaMs?.let { d -> home?.let { d - it } }
+                    TotalRow(Fmt.color(t.category.colorArgb), "At work", Fmt.duration(t.ms - fromHome), Fmt.delta(there), trailingColor = deltaColor(there), selected = atWork, part = true, onClick = { picked = AT_WORK })
+                    TotalRow(Fmt.color(HomeWork.NODE.colorArgb), "From home", Fmt.duration(fromHome), Fmt.delta(home), trailingColor = deltaColor(home), selected = selectedCat == HomeWork.ID, part = true, onClick = { picked = HomeWork.ID })
+                }
             }
             Text(matched.words(names, Fmt::duration), Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Quiet, fontSize = 12.sp)
         }
 
         Card(Modifier.padding(top = 12.dp)) {
             Column(Modifier.padding(14.dp)) {
-                HistoryChart("${selected?.name ?: ""} per ${period.name.lowercase()}, last ${historyCount(period)}", bars, date, today, period, rollups,
+                HistoryChart("$selectedName per ${period.name.lowercase()}, last ${historyCount(period)}", bars, date, today, period, rollups,
                     Fmt.color(selected?.colorArgb ?: 0xFF9AA0A6), firstMs, onPick = ::show)
                 Text("Tap a bar to jump to that ${period.name.lowercase()}", Modifier.padding(top = 4.dp), color = Quiet, fontSize = 12.sp)
             }
         }
 
+        ActivitiesCard(vm, period, date) { onActivity(period.name, date.toEpochDay(), it) }
         if (time.asleep.isNotEmpty()) SleepCard(time, date, today, period, ::show)
 
         if (selectedCat != Sleep.ID) OutlinedButton(
             onClick = { onDrill(period.name, date.toEpochDay(), selectedCat) },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 12.dp),
         ) { Text("Drill into ${selected?.name ?: "category"}: groups, places, visits") }
-        selected?.takeIf { it.id != Sleep.ID }?.let { androidx.compose.material3.TextButton(onClick = { onGroup(it.id) }, modifier = Modifier.fillMaxWidth()) { Text("Change ${it.name}: its name, colour or places") } }
+        selected?.takeIf { it.id != Sleep.ID && it.id != HomeWork.ID }?.let { androidx.compose.material3.TextButton(onClick = { onGroup(it.id) }, modifier = Modifier.fillMaxWidth()) { Text("Change ${it.name}: its name, colour or places") } }
 
         OutlinedButton(onClick = onTags, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 4.dp)) { Text("Tags: time by person, project or holiday") }
         TravelCard(vm, period, date)
@@ -159,11 +173,23 @@ private fun SleepCard(time: ShownTime, date: LocalDate, today: LocalDate, period
     }
 }
 
-/** Under Work: how much of it was from home. */
+/** Picks out work at the workplace in Trends. It's what's left of Work without From home, not a group. */
+private const val AT_WORK = -3L
+
+/** Whether Work is shown in two parts below it: some of each. */
+internal fun splitWork(categoryId: Long, ms: Long, fromHomeMs: Long) = categoryId == CategoryTree.WORK_ID && fromHomeMs >= 60_000 && ms - fromHomeMs >= 60_000
+
+/** For the ring: Work at the workplace and from home in their own colours. */
+internal fun slices(totals: List<CategoryTotal>, fromHomeMs: Long): List<Pair<Color, Float>> = totals.filter { it.ms > 0 }.flatMap { t ->
+    if (t.category.id != CategoryTree.WORK_ID || fromHomeMs < 60_000) listOf(Fmt.color(t.category.colorArgb) to t.ms.toFloat())
+    else listOf(Fmt.color(t.category.colorArgb) to (t.ms - fromHomeMs).coerceAtLeast(0).toFloat(), Fmt.color(HomeWork.NODE.colorArgb) to fromHomeMs.toFloat())
+}
+
+/** Under Work when all of it was from home. With some of each, it's shown in two parts instead. */
 internal fun fromHomeWords(categoryId: Long, ms: Long, fromHomeMs: Long): String? = when {
-    categoryId != app.lifedata.core.CategoryTree.WORK_ID || fromHomeMs < 60_000 -> null
+    categoryId != CategoryTree.WORK_ID || fromHomeMs < 60_000 -> null
     ms - fromHomeMs < 60_000 -> "All of it from home"
-    else -> "${Fmt.duration(fromHomeMs)} of it from home"
+    else -> null
 }
 
 internal fun deltaColor(ms: Long?) = if (ms == null) Quiet else if (ms >= 0) More else Less

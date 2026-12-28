@@ -31,7 +31,7 @@ suspend fun Repository.keepTracked(window: Span, list: List<Tracked>): Boolean =
     val new = list.filter { it.endMs > window.startMs && it.startMs < window.endMs }.sortedBy { it.startMs }
     if (new.toSet() == had.toSet() && new.size == had.size) return@edit false
     db.tracked().deleteBetween(window.startMs, window.endMs)
-    db.tracked().insertAll(new.map { TrackedEntity(externalId = it.id, startMs = it.startMs, endMs = it.endMs, activity = it.activity, work = it.work) })
+    db.tracked().insertAll(new.map { TrackedEntity(externalId = it.id, startMs = it.startMs, endMs = it.endMs, activity = it.activity, work = it.work, tags = it.tags.map { t -> t.replace("\n", " ") }.ifEmpty { null }?.joinToString("\n"), note = it.note, colorArgb = it.colorArgb) })
     true
 }
 

@@ -9,6 +9,7 @@ import app.lifedata.data.HomeWorkEntity
 import app.lifedata.data.OutageEntity
 import app.lifedata.data.PlaceEntity
 import app.lifedata.data.Repository
+import app.lifedata.data.TrackedEntity
 import app.lifedata.data.TripEntity
 import app.lifedata.data.VisitEntity
 import app.lifedata.data.undoChange
@@ -40,7 +41,10 @@ class UpgradeTest {
     private fun withoutVersion16(old: SQLiteDatabase) { withoutVersion17(old); old.execSQL("DROP TABLE home_work") }
 
     /** Takes out what version 17 added: entries from a time tracker. */
-    private fun withoutVersion17(old: SQLiteDatabase) = old.execSQL("DROP TABLE tracked")
+    private fun withoutVersion17(old: SQLiteDatabase) { withoutVersion18(old); old.execSQL("DROP TABLE tracked") }
+
+    /** Takes out what version 18 added: what a tracked entry was about. */
+    private fun withoutVersion18(old: SQLiteDatabase) = listOf("tags", "note", "colorArgb").forEach { dropColumn(old, "tracked", it) }
 
     /** Makes the table again without [column], because this SQLite can't drop one. */
     private fun dropColumn(old: SQLiteDatabase, table: String, column: String) {
@@ -55,6 +59,18 @@ class UpgradeTest {
         old.execSQL("INSERT INTO $table ($kept) SELECT $kept FROM before_$table")
         old.execSQL("DROP TABLE before_$table")
         indexes.forEach { old.execSQL(it) }
+    }
+
+    @Test fun `version 17 data opens with its tracked entries as they were`() = runBlocking {
+        val name = "upgrade17.db"; val row = TrackedEntity(1, "a", 10, 20, "Planning", true)
+        AppDatabase.open(context, name).apply { tracked().insertAll(listOf(row)); close() }
+        SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
+            withoutVersion18(old)
+            old.version = 17
+        }
+        val db = AppDatabase.open(context, name)
+        assertEquals(listOf(row), db.tracked().allNow())
+        db.close()
     }
 
     @Test fun `version 16 data opens with its days worked from home, and nothing tracked yet`() = runBlocking {

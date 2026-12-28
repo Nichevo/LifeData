@@ -16,7 +16,7 @@ An Android app that records where you go and how you spend your time, automatica
 - **Your data, open formats:** everything lives on the phone. Export CSV, GeoJSON or GPX. Import your old Google Timeline. Optional Dropbox sync copies the exports there, plus encrypted backups for each of the last 7 days and 6 months.
 - **Compare any two periods:** an average day in each, side by side: this month and the same time last year, before and after a date, or two trips away.
 - **Sleep apart from Home:** with Health Connect connected, Today, Trends and the widgets show time asleep on its own.
-- **Work from home:** LifeData asks on days you're at home in your work hours, and a yes counts them as Work, also on days split with the office. Past days can be ticked off in a list, or your hours can come from EARLY, the time tracker, with your own API key.
+- **Work from home:** LifeData asks on days you're at home in your work hours, and a yes counts them as Work, also on days split with the office. Past days can be ticked off in a list, or your hours can come from EARLY, the time tracker, with your own API key. Work is shown split into at work and from home, and by EARLY activity, such as meetings against the rest.
 - **Monthly recap:** last month on one page, with a notification on the 1st and a PDF to keep.
 - **Timesheet:** in, out, desk and away for each day at work, as a CSV or PDF.
 - **Tags:** put a person, a project, a holiday or anything else on visits, trips, whole days and trips away, and see the time for each under Trends.
