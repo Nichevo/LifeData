@@ -147,6 +147,7 @@ class DropboxSync(private val context: Context) {
         val begun = feed.older
         if (begun.run != run) return
         val left = app.repo.recordedDays(days, begun.before ?: return)
+        if (feed.older.run != run) return // stopped while that was being worked out
         feed.older = begun.copy(total = begun.sent + left.size)
         for (d in left) syncing.withLock {
             val text = app.repo.dayFeed(d, days, feed.parts)
