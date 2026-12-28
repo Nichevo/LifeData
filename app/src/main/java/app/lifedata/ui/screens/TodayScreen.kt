@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lifedata.core.CategoryTree
+import app.lifedata.core.HomeWork
 import app.lifedata.core.Period
 import app.lifedata.core.Sleep
 import app.lifedata.ui.Card
@@ -38,7 +39,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun TodayScreen(vm: MainViewModel, onCategory: (Long) -> Unit, onPlace: (Long) -> Unit) {
+fun TodayScreen(vm: MainViewModel, onCategory: (Long) -> Unit, onPlace: (Long) -> Unit, onActivity: (LocalDate, String) -> Unit) {
     val day by vm.day.collectAsState()
     val time by vm.shownTime.collectAsState()
     val visits by vm.dayVisits.collectAsState()
@@ -67,7 +68,7 @@ fun TodayScreen(vm: MainViewModel, onCategory: (Long) -> Unit, onPlace: (Long) -
 
         Card {
             Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                Donut(totals.map { Fmt.color(it.category.colorArgb) to it.ms.toFloat() }, Modifier.size(220.dp))
+                Donut(slices(totals, fromHome), Modifier.size(220.dp))
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     val placeCount = visits.map { it.placeId }.distinct().size
                     Text("$placeCount places", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
@@ -89,9 +90,14 @@ fun TodayScreen(vm: MainViewModel, onCategory: (Long) -> Unit, onPlace: (Long) -
                         else -> fromHomeWords(t.category.id, t.ms, fromHome)
                     },
                     onClick = if (t.category.id == Sleep.ID) null else ({ onCategory(t.category.id) }))
+                if (splitWork(t.category.id, t.ms, fromHome)) {
+                    TotalRow(Fmt.color(t.category.colorArgb), "At work", Fmt.duration(t.ms - fromHome), "${(t.ms - fromHome) * 100 / dayTotal}%", part = true, onClick = { onCategory(t.category.id) })
+                    TotalRow(Fmt.color(HomeWork.NODE.colorArgb), "From home", Fmt.duration(fromHome), "${fromHome * 100 / dayTotal}%", part = true, onClick = { onCategory(HomeWork.ID) })
+                }
             }
         }
         HomeWorkCard(vm, day)
+        ActivitiesCard(vm, Period.DAY, day) { onActivity(day, it) }
         app.lifedata.connect.DayHappenings(vm.startOf(day), minOf(vm.startOf(day.plusDays(1)), now))
         OnThisDayCard(vm, day) { vm.day.value = it }
         Row(Modifier.padding(vertical = 16.dp), horizontalArrangement = Arrangement.Center) {}

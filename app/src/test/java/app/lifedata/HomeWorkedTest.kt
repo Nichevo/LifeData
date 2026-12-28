@@ -80,8 +80,9 @@ class HomeWorkedTest {
     @Test fun `hours from the tracker follow it, and give way to yours`() = runBlocking {
         val days = LocalDays(ZoneId.systemDefault()); val from = days.startOf(day); val h = 3_600_000L
         val whole = Span(from, days.startOf(day.plusDays(1)))
-        val a = Tracked("a", from + 9 * h, from + 12 * h, "Planning"); val b = Tracked("b", from + 12 * h, from + 13 * h, "Break", work = false)
+        val a = Tracked("a", from + 9 * h, from + 12 * h, "Planning", tags = listOf("Team", "Budget"), note = "Plan", colorArgb = 0xFF102030); val b = Tracked("b", from + 12 * h, from + 13 * h, "Break", work = false)
         assertTrue(repo.keepTracked(whole, listOf(a, b))); assertFalse(repo.keepTracked(whole, listOf(a, b)))
+        assertEquals(listOf(a, b), db.worked().tracked)
         assertEquals(listOf(Span(a.startMs, a.endMs)), db.worked().spans(days))
         repo.notFromHome(day); assertEquals(emptyList(), db.worked().spans(days))
         repo.forgetHomeWork(day); db.tracked().setWork("Break", true)

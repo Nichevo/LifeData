@@ -177,7 +177,7 @@ class MainActivity : FragmentActivity() {
                 ) { pad ->
                     NavHost(nav, startDestination = start, modifier = Modifier.padding(pad)) {
                         composable("setup") { SetupScreen(onDone = { nav.navigate("today") { popUpTo("setup") { inclusive = true } } }) }
-                        composable("today") { TodayScreen(vm, onCategory = { id -> nav.navigate("drill/DAY/${vm.day.value.toEpochDay()}/$id") }, onPlace = { nav.navigate("place/$it") }) }
+                        composable("today") { TodayScreen(vm, onCategory = { id -> nav.navigate("drill/DAY/${vm.day.value.toEpochDay()}/$id") }, onPlace = { nav.navigate("place/$it") }, onActivity = { d, a -> nav.navigate("activities/DAY/${d.toEpochDay()}/${android.net.Uri.encode(a)}") }) }
                         composable("timeline") { TimelineScreen(vm, onPlace = { nav.navigate("place/$it") }, onTrip = { s, e -> nav.navigate("trip/$s/$e") }, onJourney = { nav.navigate("journey/$it") }) }
                         composable("journey/{start}", arguments = listOf(navArgument("start") { type = NavType.LongType })) { e ->
                             app.lifedata.ui.screens.JourneyScreen(vm, e.arguments!!.getLong("start"), onTrip = { s, t -> nav.navigate("trip/$s/$t") }, onBack = { nav.popBackStack() })
@@ -188,7 +188,10 @@ class MainActivity : FragmentActivity() {
                         ) { e ->
                             app.lifedata.ui.screens.TripScreen(vm, e.arguments!!.getLong("start"), e.arguments!!.getLong("end"), onBack = { nav.popBackStack() })
                         }
-                        composable("trends") { TrendsScreen(vm, onDrill = { p, d, id -> nav.navigate("drill/$p/$d/$id") }, onPlaces = { nav.navigate("places") }, onGroup = { nav.navigate("data/group/$it") }, onTags = { nav.navigate("trends/tags") }) }
+                        composable("trends") { TrendsScreen(vm, onDrill = { p, d, id -> nav.navigate("drill/$p/$d/$id") }, onPlaces = { nav.navigate("places") }, onGroup = { nav.navigate("data/group/$it") }, onTags = { nav.navigate("trends/tags") }, onActivity = { p, d, a -> nav.navigate("activities/$p/$d/${android.net.Uri.encode(a)}") }) }
+                        composable("activities/{period}/{day}/{activity}", arguments = listOf(navArgument("day") { type = NavType.LongType })) { e ->
+                            app.lifedata.ui.screens.ActivitiesScreen(vm, app.lifedata.core.Period.valueOf(e.arguments!!.getString("period")!!), e.arguments!!.getLong("day"), e.arguments!!.getString("activity").orEmpty(), onBack = { nav.popBackStack() })
+                        }
                         composable("trends/tags") { app.lifedata.ui.screens.TagsScreen(vm, onPlace = { nav.navigate("place/$it") }, onBack = { nav.popBackStack() }) }
                         composable("places") { app.lifedata.ui.screens.PlacesScreen(vm, onPlace = { nav.navigate("place/$it") }, onDay = { d ->
                             vm.day.value = d

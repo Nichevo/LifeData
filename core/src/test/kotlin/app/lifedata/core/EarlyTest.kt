@@ -12,11 +12,16 @@ class EarlyTest {
     private val d = LocalDate.of(2026, 12, 22)
     private fun t(h: Int, date: LocalDate = d) = days.startOf(date) + h * 3_600_000L
     private fun entry(id: String, from: String, to: String, name: String) =
-        """{"id":"$id","activity":{"id":"9","name":"$name","color":"#fff","folderId":"1"},"duration":{"startedAt":"$from","stoppedAt":"$to"},"note":{"text":null,"tags":[],"mentions":[]}}"""
+        """{"id":"$id","activity":{"id":"9","name":"$name","color":"","folderId":"1"},"duration":{"startedAt":"$from","stoppedAt":"$to"},"note":{"text":null,"tags":[],"mentions":[]}}"""
 
     @Test fun `reads entries, whichever way the time is written`() {
         val body = """{"timeEntries":[${entry("2", "2026-12-22T10:00:00.000", "2026-12-22T11:00:00.000", "Lunch break")},${entry("1", "2026-12-22T08:00:00.000+0000", "2026-12-22T23:00:00+13:00", "Planning")},{"id":"3","activity":{"name":"Running"},"duration":{"startedAt":"2026-12-22T12:00:00.000"}},${entry("4", "nonsense", "2026-12-22T12:00:00.000", "X")}]}"""
         assertEquals(listOf(Tracked("1", t(8), t(10), "Planning"), Tracked("2", t(10), t(11), "Lunch break", work = false)), Early.entries(body))
+    }
+
+    @Test fun `keeps what an entry was about`() {
+        val body = """{"timeEntries":[{"id":"1","activity":{"name":"Meeting","color":"#a1B2c3"},"duration":{"startedAt":"2026-12-22T08:00:00.000","stoppedAt":"2026-12-22T09:00:00.000"},"note":{"text":"Budget <{{|t|1|}}> with <{{|m|2|}}>","tags":[{"id":1,"label":"Finance"},{"id":2}],"mentions":[]}},{"id":"2","activity":{"name":"Planning","color":"red"},"duration":{"startedAt":"2026-12-22T09:00:00.000","stoppedAt":"2026-12-22T10:00:00.000"},"note":{"text":"<{{|t|1|}}>","tags":null}}]}"""
+        assertEquals(listOf(Tracked("1", t(8), t(9), "Meeting", tags = listOf("Finance"), note = "Budget with", colorArgb = 0xFFA1B2C3), Tracked("2", t(9), t(10), "Planning")), Early.entries(body))
     }
 
     @Test fun `asks in UTC, and signs in`() {

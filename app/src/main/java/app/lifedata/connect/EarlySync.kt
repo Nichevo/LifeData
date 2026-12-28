@@ -23,6 +23,8 @@ object EarlySync {
     private const val RECENT_DAYS = 35L
     private const val CHUNK_DAYS = 180L
     private const val OLDEST_DAYS = 3650L
+    /** Set once everything has been read. A new name has it all read again, for what wasn't kept before: tags, notes and colours. */
+    private const val ALL = "allWithDetails"
     private val turn = Mutex()
 
     /** Said to you as it is. */
@@ -47,7 +49,7 @@ object EarlySync {
     /** Tries the key, and keeps it if EARLY accepts it. */
     suspend fun connect(c: Context, key: String, secret: String) {
         withContext(Dispatchers.IO) { signIn(key, secret) }
-        prefs(c).edit().putString("key", key).putString("secret", secret).remove("all").remove("problem").apply()
+        prefs(c).edit().putString("key", key).putString("secret", secret).remove(ALL).remove("problem").apply()
     }
 
     /** True if anything changed. The first time, and with [everything], it goes back as far as your data does. */
@@ -55,7 +57,7 @@ object EarlySync {
         val p = prefs(context)
         val key = p.getString("key", null) ?: return@withLock false; val secret = p.getString("secret", null) ?: return@withLock false
         val db = (context.applicationContext as LifeDataApp).db; val repo = (context.applicationContext as LifeDataApp).repo
-        val now = System.currentTimeMillis(); val all = everything || !p.getBoolean("all", false)
+        val now = System.currentTimeMillis(); val all = everything || !p.getBoolean(ALL, false)
         try {
             val token = withContext(Dispatchers.IO) { signIn(key, secret) }
             var to = now + DAY_MS; var changed = false
@@ -68,7 +70,7 @@ object EarlySync {
                 changed = repo.keepTracked(Span(from, to), list) || changed
                 to = from
             }
-            p.edit().putBoolean("all", true).putLong("last", now).remove("problem").apply()
+            p.edit().putBoolean(ALL, true).putLong("last", now).remove("problem").apply()
             changed
         } catch (e: CancellationException) { throw e } catch (e: Problem) {
             p.edit().putString("problem", e.message).apply(); false

@@ -9,6 +9,7 @@ import app.lifedata.data.HomeWorkEntity
 import app.lifedata.data.OutageEntity
 import app.lifedata.data.PlaceEntity
 import app.lifedata.data.Repository
+import app.lifedata.data.TrackedEntity
 import app.lifedata.data.TripEntity
 import app.lifedata.data.VisitEntity
 import app.lifedata.data.undoChange
@@ -33,28 +34,42 @@ class UpgradeTest {
     private fun withoutVersion15(old: SQLiteDatabase) {
         withoutVersion16(old)
         listOf("tags", "day_tags", "changes").forEach { old.execSQL("DROP TABLE $it") }
-        listOf("visits", "trips", "away_edits").forEach { dropColumn(old, it, "tags") }
+        listOf("visits", "trips", "away_edits").forEach { dropColumns(old, it, "tags") }
     }
 
     /** Takes out what version 16 added: days worked from home. */
     private fun withoutVersion16(old: SQLiteDatabase) { withoutVersion17(old); old.execSQL("DROP TABLE home_work") }
 
     /** Takes out what version 17 added: entries from a time tracker. */
-    private fun withoutVersion17(old: SQLiteDatabase) = old.execSQL("DROP TABLE tracked")
+    private fun withoutVersion17(old: SQLiteDatabase) { withoutVersion18(old); old.execSQL("DROP TABLE tracked") }
 
-    /** Makes the table again without [column], because this SQLite can't drop one. */
-    private fun dropColumn(old: SQLiteDatabase, table: String, column: String) {
+    /** Takes out what version 18 added: what a tracked entry was about. */
+    private fun withoutVersion18(old: SQLiteDatabase) = dropColumns(old, "tracked", "tags", "note", "colorArgb")
+
+    /** Makes the table again without [columns], because this SQLite can't drop them. Once for each table: doing it again fails. */
+    private fun dropColumns(old: SQLiteDatabase, table: String, vararg columns: String) {
         fun texts(sql: String) = old.rawQuery(sql, null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
         val create = texts("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '$table'").single()
         val indexes = texts("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = '$table' AND sql IS NOT NULL")
-        val without = create.replace(Regex(", *`$column` [^,)]*"), "")
-        check(without != create) { create }
+        val without = columns.fold(create) { sql, c -> sql.replace(Regex(", *`$c` [^,)]*"), "").also { check(it != sql) { create } } }
         old.execSQL("ALTER TABLE $table RENAME TO before_$table")
         old.execSQL(without)
         val kept = old.rawQuery("SELECT * FROM $table", null).use { it.columnNames.joinToString() }
         old.execSQL("INSERT INTO $table ($kept) SELECT $kept FROM before_$table")
         old.execSQL("DROP TABLE before_$table")
         indexes.forEach { old.execSQL(it) }
+    }
+
+    @Test fun `version 17 data opens with its tracked entries as they were`() = runBlocking {
+        val name = "upgrade17.db"; val row = TrackedEntity(1, "a", 10, 20, "Planning", true)
+        AppDatabase.open(context, name).apply { tracked().insertAll(listOf(row)); close() }
+        SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
+            withoutVersion18(old)
+            old.version = 17
+        }
+        val db = AppDatabase.open(context, name)
+        assertEquals(listOf(row), db.tracked().allNow())
+        db.close()
     }
 
     @Test fun `version 16 data opens with its days worked from home, and nothing tracked yet`() = runBlocking {

@@ -37,7 +37,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         const val NAME = "lifedata.db"
-        const val VERSION = 17
+        const val VERSION = 18
         fun create(context: Context): AppDatabase {
             app.lifedata.sync.RestoreFiles.applyPending(context.getDatabasePath(NAME))
             return open(context, NAME)
@@ -45,7 +45,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun open(context: Context, name: String): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18)
                 .build()
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -152,6 +152,13 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS `tracked` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `externalId` TEXT NOT NULL, `startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL, `activity` TEXT NOT NULL, `work` INTEGER NOT NULL)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_tracked_startMs` ON `tracked` (`startMs`)")
+            }
+        }
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tracked` ADD COLUMN `tags` TEXT")
+                db.execSQL("ALTER TABLE `tracked` ADD COLUMN `note` TEXT")
+                db.execSQL("ALTER TABLE `tracked` ADD COLUMN `colorArgb` INTEGER")
             }
         }
         // Undo puts whole rows from up to 30 days back into these tables, so a column added here needs a default.

@@ -231,6 +231,6 @@ data class GoalEntity(
 
 /** An entry from your time tracker. [work] is kept here so that everything adding up time can tell. See app.lifedata.core.Tracked. */
 @Entity(tableName = "tracked", indices = [Index("startMs")])
-data class TrackedEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val externalId: String, val startMs: Long, val endMs: Long, val activity: String, val work: Boolean) {
-    fun toCore() = app.lifedata.core.Tracked(externalId, startMs, endMs, activity, work)
+data class TrackedEntity(@PrimaryKey(autoGenerate = true) val id: Long = 0, val externalId: String, val startMs: Long, val endMs: Long, val activity: String, val work: Boolean, /** One to a line. */ val tags: String? = null, val note: String? = null, val colorArgb: Long? = null) {
+    fun toCore() = app.lifedata.core.Tracked(externalId, startMs, endMs, activity, work, tags?.split("\n").orEmpty(), note, colorArgb)
 }

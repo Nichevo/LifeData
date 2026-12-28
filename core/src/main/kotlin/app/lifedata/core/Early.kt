@@ -1,6 +1,7 @@
 package app.lifedata.core
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -14,7 +15,10 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /** An entry from your time tracker. [work] is false for breaks, and for activities you've said aren't work. */
-data class Tracked(val id: String, val startMs: Long, val endMs: Long, val activity: String, val work: Boolean = true)
+data class Tracked(
+    val id: String, val startMs: Long, val endMs: Long, val activity: String, val work: Boolean = true,
+    val tags: List<String> = emptyList(), val note: String? = null, /** The activity's own colour there. */ val colorArgb: Long? = null,
+)
 
 /** What EARLY's API sends and expects. Its times are UTC, without saying so. */
 object Early {
@@ -24,6 +28,9 @@ object Early {
     private val at = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS")
     private val breaks = Regex("\\b(break|breaks|lunch)\\b", RegexOption.IGNORE_CASE)
 
+    private val mark = Regex("<\\{\\{\\|[a-z]\\|\\d+\\|\\}\\}>")
+
+    private fun color(hex: String?): Long? = hex?.removePrefix("#")?.takeIf { it.length == 6 }?.toLongOrNull(16)?.or(0xFF000000)
     fun isBreak(activity: String) = breaks.containsMatchIn(activity)
     fun time(ms: Long): String = LocalDateTime.ofEpochSecond(Math.floorDiv(ms, 1000L), Math.floorMod(ms, 1000L).toInt() * 1_000_000, ZoneOffset.UTC).format(at)
     /** Entries that ran at any time in [from] until [to]. */
@@ -39,8 +46,12 @@ object Early {
             val span = o["duration"] as? JsonObject
             val from = ms(text(span?.get("startedAt"))) ?: return@mapNotNull null
             val to = ms(text(span?.get("stoppedAt"))) ?: return@mapNotNull null
-            val activity = text((o["activity"] as? JsonObject)?.get("name")) ?: "Unnamed"
-            if (to > from) Tracked(id, from, to, activity, !notWork(activity)) else null
+            val about = o["activity"] as? JsonObject; val note = o["note"] as? JsonObject
+            val activity = text(about?.get("name"))?.trim()?.ifEmpty { null } ?: "Unnamed"
+            val tags = (note?.get("tags") as? JsonArray).orEmpty().mapNotNull { t -> text((t as? JsonObject)?.get("label"))?.trim()?.ifEmpty { null } }
+            // The text has a mark where each tag or person goes: <{{|t|12|}}>.
+            val words = text(note?.get("text"))?.replace(mark, " ")?.replace(Regex("[ \\t]+"), " ")?.trim()?.ifEmpty { null }
+            if (to > from) Tracked(id, from, to, activity, !notWork(activity), tags, words, color(text(about?.get("color")))) else null
         }.distinctBy { it.id }.sortedBy { it.startMs }
 
     private fun text(e: JsonElement?) = (e as? JsonPrimitive)?.contentOrNull
