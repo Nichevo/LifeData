@@ -16,8 +16,9 @@ class VisitDetector(
     /** A silence this long at the start of a trip means the stay lasted into it. */
     private val departureGapMs: Long = 10 * 60_000L,
 ) {
-    fun detect(input: List<GeoPoint>): List<Segment> {
-        val points = dropStrays(input.filter { it.accuracyM <= maxAccuracyM }.sortedBy { it.timeMs })
+    /** [isKnown] says whether a spot belongs to a place already saved, which helps place a poor fix. */
+    fun detect(input: List<GeoPoint>, isKnown: (lat: Double, lon: Double) -> Boolean = { _, _ -> false }): List<Segment> {
+        val points = dropStrays(holdPoorFixes(input.filter { it.accuracyM <= maxAccuracyM }.sortedBy { it.timeMs }, isKnown))
         if (points.isEmpty()) return emptyList()
 
         val segments = mutableListOf<Segment>()
@@ -66,6 +67,29 @@ class VisitDetector(
                 mode = TravelModes.guess(Geo.pathLengthM(rest), t.endMs - leftAt, rest), points = rest)
         }
         return out
+    }
+
+    /**
+     * Indoors with GPS off, a fix can be a hundred metres out and stay out for the whole stay, so
+     * several agreeing isn't proof you're there. While such a fix could still be where the last good
+     * one was, take it that you haven't moved. Going next door leaves good fixes on the way, and
+     * those are followed as before.
+     */
+    private fun holdPoorFixes(points: List<GeoPoint>, isKnown: (Double, Double) -> Boolean): List<GeoPoint> {
+        var good: GeoPoint? = null
+        var goodKnown = false
+        return points.map { p ->
+            if (p.accuracyM <= GOOD_M) {
+                // Lost at speed, the last good fix is somewhere on the road, not where you stopped.
+                good = p.takeIf { (it.speedMps ?: 0f) <= ON_FOOT_MPS }
+                goodKnown = good != null && isKnown(p.lat, p.lon)
+                return@map p
+            }
+            val g = good ?: return@map p
+            if (Geo.distanceM(g, p) > p.accuracyM * POOR_REACH) return@map p
+            // GPS can also give out just short of a place you know.
+            if (!goodKnown && isKnown(p.lat, p.lon)) p else p.copy(lat = g.lat, lon = g.lon)
+        }
     }
 
     /**
@@ -180,6 +204,11 @@ class VisitDetector(
     private companion object {
         const val STRAY_M = 500.0
         const val IMPOSSIBLE_MPS = 70.0
+        /** A fix this accurate can be believed on its own. */
+        const val GOOD_M = 50f
+        const val ON_FOOT_MPS = 3f
+        /** Accuracy is the radius that's right two times in three; one and a half times it is right about nine in ten. */
+        const val POOR_REACH = 1.5
     }
 }
 

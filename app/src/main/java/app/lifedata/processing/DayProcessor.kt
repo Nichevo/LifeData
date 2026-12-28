@@ -128,7 +128,10 @@ class DayProcessor(private val db: AppDatabase, private val zone: () -> ZoneId =
         val raw = db.points().between(minOf(lastStay, tripAcross, edge), readTo)
         val (paused, outages) = db.outages().between(raw.firstOrNull()?.timeMs ?: return, readTo).partition { it.paused }
             .let { (p, o) -> p.map { Span(it.startMs, it.endMs) } to o.map { Span(it.startMs, it.endMs) } }
-        val segments = Gaps.split(raw.map { it.toGeo() }, outages, paused).flatMap { detector.detect(it) }.filter { it.startMs < cutoff }
+        val places = db.places().allNow().toMutableList()
+        val known = places.map { it.known() }
+        val segments = Gaps.split(raw.map { it.toGeo() }, outages, paused)
+            .flatMap { part -> detector.detect(part) { lat, lon -> PlaceMatcher.match(lat, lon, known) != null } }.filter { it.startMs < cutoff }
         val firstStart = segments.firstOrNull()?.startMs ?: return
         val until = maxOf(readTo, segments.maxOf { it.endMs })
 
@@ -140,7 +143,6 @@ class DayProcessor(private val db: AppDatabase, private val zone: () -> ZoneId =
         val (keptTrips, oldTrips) = tripsThen.partition(::stays)
         val (keptVisits, oldVisits) = visitsThen.partition { it.isKept || it.startMs >= cutoff }
 
-        val places = db.places().allNow().toMutableList()
         // What detection has to work around.
         val fixed = keptTrips.map { Held(0, Span(it.startMs, it.endMs), startOpen = false, endOpen = false) } +
             keptVisits.filter { !it.isKept }.map { Held(0, it.span, startOpen = false, endOpen = false) }
@@ -250,8 +252,10 @@ class DayProcessor(private val db: AppDatabase, private val zone: () -> ZoneId =
     private fun match(v: VisitSegment, places: List<PlaceEntity>): PlaceEntity? = match(v.lat, v.lon, places)
 
     private fun match(lat: Double, lon: Double, places: List<PlaceEntity>): PlaceEntity? =
-        PlaceMatcher.match(lat, lon, places.map { KnownPlace(it.id, it.name, it.lat, it.lon, it.radiusM, it.categoryId, Area.decode(it.area)) })
+        PlaceMatcher.match(lat, lon, places.map { it.known() })
             ?.let { m -> places.first { it.id == m.id } }
+
+    private fun PlaceEntity.known() = KnownPlace(id, name, lat, lon, radiusM, categoryId, Area.decode(area))
 
     /** Unless you've deleted that group. */
     private suspend fun existing(categoryId: Long) = db.categories().byIdNow(categoryId)?.id ?: CategoryTree.OTHER_ID
