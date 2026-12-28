@@ -13,6 +13,14 @@ import java.time.LocalDate
 /** Tags on trips away that touch this time. */
 private suspend fun Repository.awayTags(from: Long, to: Long): List<Long> = db.awayEdits().allNow().filter { !it.hidden && it.startMs < to && it.endMs > from }.flatMap { TagIds.decode(it.tags) }
 
+/** The finished days before [today] with anything recorded, newest first: the ones [dayFeed] has a file for. */
+suspend fun Repository.recordedDays(days: LocalDays, today: LocalDate): List<LocalDate> {
+    val spans = db.visits().allNow().map { it.startMs to it.endMs } + db.trips().allNow().map { it.startMs to it.endMs }
+    return spans.filter { (start, end) -> end > start }
+        .flatMapTo(HashSet()) { (start, end) -> val last = days.date(end - 1); generateSequence(days.date(start)) { it.plusDays(1) }.takeWhile { it <= last } }
+        .filter { it < today }.sortedDescending()
+}
+
 /** The file about [date] for your own apps, or null if nothing was recorded. Private places aren't named, and their time is counted as "Private". */
 suspend fun Repository.dayFeed(date: LocalDate, days: LocalDays, parts: Set<DayFeed.Part>): String? {
     val from = days.startOf(date); val to = days.startOf(date.plusDays(1))

@@ -11,6 +11,7 @@ import app.lifedata.data.Repository
 import app.lifedata.data.TripEntity
 import app.lifedata.data.VisitEntity
 import app.lifedata.data.dayFeed
+import app.lifedata.data.recordedDays
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,7 +20,9 @@ import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.ZoneOffset
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 @RunWith(RobolectricTestRunner::class)
@@ -39,6 +42,22 @@ class FeedTest {
         assertContains(f, """{"mode":"driving","from":"08:00","to":"09:00","km":42.0}""")
         assertFalse("Secret" in f || "Social" in f)
         assertNull(repo.dayFeed(date.plusDays(3), days, DayFeed.Part.entries.toSet()))
+        db.close()
+    }
+
+    @Test fun `older days are the finished ones with something recorded, newest first`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
+        val repo = Repository(db); repo.seedIfEmpty()
+        val days = LocalDays(ZoneOffset.UTC); val first = LocalDate.of(2019, 3, 1); val today = LocalDate.of(2025, 12, 8)
+        fun t(d: LocalDate, h: Int) = days.startOf(d) + h * 3_600_000L
+        db.places().insert(PlaceEntity(1, "Home", 0.0, 20.0, 60.0, 1))
+        // Two nights, ending exactly at midnight, then nothing for years, then a trip that runs into today.
+        db.visits().insertAll(listOf(VisitEntity(startMs = t(first, 20), endMs = t(first, 72), placeId = 1), VisitEntity(startMs = t(today, 1), endMs = t(today, 2), placeId = 1)))
+        db.trips().insertAll(listOf(TripEntity(startMs = t(today, -1), endMs = t(today, 1), distanceM = 9_000.0, mode = "DRIVING")))
+        val found = repo.recordedDays(days, today)
+        assertEquals(listOf(today.minusDays(1), first.plusDays(2), first.plusDays(1), first), found)
+        found.forEach { assertNotNull(repo.dayFeed(it, days, DayFeed.Part.entries.toSet())) }
+        assertNull(repo.dayFeed(first.plusDays(3), days, DayFeed.Part.entries.toSet()))
         db.close()
     }
 }

@@ -36,6 +36,8 @@ Turn these on under **Your data › Feed your own apps**.
 
 **A file each day.** The nightly Dropbox sync writes `/feed/YYYY-MM-DD.json` in LifeData's app folder for each finished day, with any of `minutes` (by top-level group), `visits` and `trips`. Times are the clocks where you were, and `24:00` means it ran past midnight. Hours you worked from home are in `minutes` under Work, while the visit itself stays Home. Visits to private places are left out, and their time is under `Private`.
 
+The nightly sync covers the last seven finished days. For everything before that, tap **Send all my older days** once: it writes the same file for every finished day with something recorded, newest first, and carries on in the background. Tap it again if you've since corrected older days or changed what goes in the files.
+
 **A signal on the phone.** LifeData sends a broadcast to each app you choose when you arrive at or leave a place you choose. The action is `app.lifedata.ARRIVED` or `app.lifedata.LEFT`, with the extras `place`, `group` (such as `Social > Friends`), `time` (ISO 8601) and `test` (true for "Send a test"). In Tasker, use the event *Intent Received*. In your own app, declare an exported receiver for those actions.
 
 ## Project layout
